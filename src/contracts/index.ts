@@ -6,5 +6,6 @@ export * from "./profile";
 export * from "./daily-question";
 export * from "./events";
 export * from "./social";
+export * from "./caregiver";
 export * from "./planner";
 export * from "./examples";

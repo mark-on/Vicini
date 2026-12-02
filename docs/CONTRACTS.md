@@ -228,7 +228,7 @@ Shared across **Interactive Event Map**, **Accessible List View**, **Home**, and
 | `GET /api/invitations` | Senior | `?direction=received\|sent` (default `received`) | `{ invitations: EventInvitationDTO[] }` | Read-only. Lists pending/recent invitations for authenticated senior. | Dev 2 / Dev 1 |
 | `POST /api/invitations/:id/respond` | Senior | `{ action: "accept" \| "decline" }` | `{ invitationId, eventId, status: "accepted" \| "declined", participantCount?, spotsRemaining? }` | Enforces `sessionUserId === invitation.inviteeId` (`403 FORBIDDEN_OWNERSHIP`). `accept` runs transactional future-time & capacity check (`409 EVENT_FULL`) before enrolling invitee; `decline` records quietly. | Dev 2 / Dev 1 |
 | `GET /api/connections` | Senior | None | `{ accepted: ConnectionSummaryDTO[], pendingSent: ConnectionSummaryDTO[], pendingReceived: ConnectionSummaryDTO[] }` | Read-only. Shows consented ties only (never event co-attendees). | Dev 2 / Dev 1 |
-| `POST /api/connections/request` | Senior | `{ targetUserId: string }` | `{ relationshipId, targetUserId, status: "pending" }` (`201 Created`) | Verifies `targetUserId !== sessionUserId`, live `target.discoverable === true` (`403 TARGET_NOT_DISCOVERABLE`), and unique `pairKey` (`409 RELATIONSHIP_EXISTS`). | Dev 2 / Dev 1 |
+| `POST /api/connections/request` | Senior | `{ targetUserId: string }` | `{ relationshipId, targetUserId, status: "pending" }` (`201 Created`) | Explicit Mode A connection management only (manual discoverable-person listing `GET /api/users/discoverable` is cancelled under `DEC-20`). Verifies `targetUserId !== sessionUserId`, live `target.discoverable === true` (`403 TARGET_NOT_DISCOVERABLE`), and unique `pairKey` (`409 RELATIONSHIP_EXISTS`). | Dev 2 / Dev 1 |
 | `POST /api/connections/:id/respond` | Senior | `{ action: "accept" \| "decline" }` | `{ relationshipId, status: "accepted" \| "declined" }` | Enforces `sessionUserId === relationship.addresseeId` (`403 FORBIDDEN_OWNERSHIP`) and current status `pending`. | Dev 2 / Dev 1 |
 | `POST /api/planner/organize` | Senior | **`OrganizeRequestDTO`** (see §2.1) | **`OrganizationPlanDTO`** (see §2.9) | **Zero mutations to domain tables** (`events`, `event_participations`, `event_invitations`, `social_relationships`); LLM has zero DB/mutation authority. If `neighborConnectionIds` supplied, verifies all are `accepted` connections (`403 NOT_CONNECTED`). Runs Layer 5 Engine -> Layer 3 single runtime LLM -> Layer 4 Validator/Fallback/Hydrator, then calls Dev 2's `PlannerProposalService.savePendingProposals` to store non-binding TTL proposal snapshots bound to `sessionUserId`. | Dev 1 (Route + Planner) wiring Dev 2 (Engine + Proposal Store) / Dev 1 (UI) |
 | `POST /api/planner/proposals/:proposalId/confirm` | Senior | **`ConfirmProposalBody`** (`{ stateFingerprint?: string }`, see §2.10) | **`ConfirmProposalResponse`** (`200 OK`, see §2.10) | Resolves authoritative proposal server-side by `proposalId`; enforces `sessionUserId` ownership (`403 FORBIDDEN_OWNERSHIP`), repeated/concurrent idempotency (`idempotentReplay: true`), expiration (`409 PROPOSAL_EXPIRED`), optional `stateFingerprint` version comparison (`409 PROPOSAL_STALE`), and always revalidates live DB permissions, consent, availability, accessibility, canonical venue (`400 INVALID_VENUE`), timing, and capacity inside `BEGIN IMMEDIATE`. Invitees receive `pending` invitations and accept independently. | Dev 1 (Thin HTTP Route) delegating to Dev 2 (`PlannerProposalService`) / Dev 1 (UI) |
@@ -242,3 +242,49 @@ Shared across **Interactive Event Map**, **Accessible List View**, **Home**, and
 | `GET /api/caregiver/permissions` & `PUT /api/caregiver/permissions` | Senior | Lists and updates granular boolean `caregiver_permissions` scopes for the senior's own caregiver relationship(s). |
 | `DELETE /api/caregiver/relationships/:id` | Senior | Immediately revokes caregiver access (`status = 'revoked'`); subsequent caregiver reads return `403 CAREGIVER_PERMISSION_REVOKED`. |
 | `GET /api/caregiver/summary/:seniorId` | Caregiver | Server-enforced read returning ONLY explicitly granted scopes, mandatory non-clinical disclaimer, `insufficient_data` (`❔`) when history `< 7 days`, zero third-party senior PII, and `UNSUPPORTED_IN_MVP` stubs for `precise_location` / `step_count`. |
+
+---
+
+## 5. Approved Additive Extension — Caregiver Contracts & Event-Centered Discovery Alignment (`src/contracts/caregiver.ts`, `src/contracts/planner.ts`, `DEC-20`)
+
+Approved human-authorized contracts published atop `feat/caregiver-contracts` (`dc3826e`). All caregiver contracts in `src/contracts/caregiver.ts` are preserved intact. Per **`DEC-20`** (Mandatory Final Product Corrections), direct person-to-person matchmaking (`discover_people`, `discoverable_person`, planner `request_connection`, and the previously requested `GET /api/users/discoverable` endpoint) is retired in favor of **event-centered social discovery (`PERSON -> EVENT <- PERSON`)**:
+- `UserSocialObjectiveSchema` supports optional `socialGoal: "balanced_activities" | "explore_hobbies" | "meet_new_people_via_events"` on `discover_activities` (alongside `meet_new_people_via_activity`, `organize_neighbors_activity`, and `maintain_relationships`).
+- `OrganizeRequestDTOSchema` strictly rejects retired `"discover_people"` rather than silently reinterpreting it.
+- Planner candidates, hydration targets, hydrated proposals, persistable records, and `POST /api/planner/proposals/:proposalId/confirm` exclusively support `"existing_event"` (`"join_event"`) and `"neighbor_activity_draft"` (`"create_and_invite_event"`).
+- `VIC_INTENT_KINDS` (`organize_request`, `refine_previous`, `explain_proposals`, `app_help`, `clarification_needed`, `out_of_domain`) defines Vic's strict domain-restriction and unified voice+text conversational routing taxonomy.
+
+### 5.1 Caregiver Permission Scopes & `ProtectedSection<T>`
+
+Eight canonical senior-controlled boolean scopes (`CAREGIVER_PERMISSION_SCOPES`, all defaulting to `false`):
+- `senior_summary`
+- `connections_count`
+- `upcoming_activities`
+- `activity_history`
+- `interests`
+- `synthetic_steps`
+- `recorded_activity_index`
+- `synthetic_location`
+
+Every scope in `GET /api/caregiver/summary/:seniorId` is wrapped in the discriminated union `ProtectedSection<T>`:
+- `{ status: "not_shared", reasonIt: string }` — mandatory when the scope is not in `grantedScopes` (zero data leakage).
+- `{ status: "insufficient_data", reasonIt: string }` — returned when the scope is granted but deterministic sufficiency rules are not met.
+- `{ status: "available", data: T }` — returned only when granted and sufficient.
+
+### 5.2 Deterministic Recorded Social Activity Indicator (`recorded_activity_index`)
+
+- Counts **only** distinct events with explicitly confirmed attendance (`countedParticipationStatus: "attended"`).
+- Enrollment (`joined`) and invitation acceptance are **never** counted as attendance.
+- Uses a rolling **28-day** reference period (`windowDays: 28`) with **`Europe/Rome`** calendar boundaries.
+- Requires **at least 3 distinct recorded attendance days** (`minimumRequiredDays: 3`, `distinctAttendanceDaysCount >= 3`) to return `status: "available"`; otherwise the section MUST return `status: "insufficient_data"`.
+- Prohibits arbitrary `0–100` scores and any clinical, medical, or psychological inference; always carries `nonClinicalDisclaimerIt`.
+
+### 5.3 Explicit Synthetic Source Metadata (`synthetic_steps` & `synthetic_location`)
+
+Both `CaregiverSyntheticStepsDTOSchema` and `CaregiverSyntheticLocationDTOSchema` require `sourceMeta: SyntheticSourceMetadataSchema` with `isSynthetic: true`, `source: "synthetic_demo_fixture"`, `labelIt`, and `disclaimerIt`. `synthetic_location` is strictly limited to coarse neighborhood / canonical public civic venue references (never residential addresses or live GPS tracking).
+
+### 5.4 Caregiver Endpoints (`GET /api/users/discoverable` Cancelled under `DEC-20`)
+
+| Endpoint | Auth | Request / Params Schema | Response `data` Schema | Notes |
+| --- | --- | --- | --- | --- |
+| `GET /api/caregiver/summary/:seniorId` | Caregiver | `CaregiverSummaryParamsSchema` | `CaregiverSummaryResponseSchema` | Active relationship required (`403 CAREGIVER_PERMISSION_REVOKED` when revoked). Enforces third-party privacy wall (zero other seniors' names/IDs). |
+| `PUT /api/users/me/caregiver-grants` | Senior | `UpdateCaregiverGrantsRequestSchema` (`{ caregiverUserId, relationshipStatus?, grants }`) | `UpdateCaregiverGrantsResponseSchema` (`CaregiverGrantRecordDTOSchema`) | Senior updates all 8 granular scope grants and/or revokes (`relationshipStatus: "revoked"`). Optional companion read shape: `GetCaregiverGrantsResponseSchema`. |
