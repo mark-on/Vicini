@@ -5,6 +5,7 @@ import type {
   SocialDiscoveryGoal,
   VicIntentKind,
 } from "@/contracts";
+import { isExplicitEventCreationRequest } from "./vic-event-draft";
 
 export type VicRefinementKind =
   | "another_activity"
@@ -17,11 +18,17 @@ export type VicRefinementKind =
 export type VicRouteResult =
   | {
       intentKind: Extract<VicIntentKind, "organize_request">;
+      workflow: "llm_organizer";
       objectiveType: ObjectiveType;
       socialGoal?: SocialDiscoveryGoal;
       noveltyOverride?: NoveltyPreference;
       preferredDayGroup?: PreferredDayGroup;
       strictTimeConstraint?: boolean;
+    }
+  | {
+      intentKind: Extract<VicIntentKind, "organize_request">;
+      workflow: "user_event_draft";
+      draftAction: "start" | "update" | "cancel";
     }
   | {
       intentKind: Extract<VicIntentKind, "refine_previous">;
@@ -65,12 +72,22 @@ function hasPhrase(text: string, pattern: string): boolean {
 
 /**
  * Deterministic DEC-20 Italian domain router conforming strictly to
- * `VicIntentKindSchema`. Never forwards arbitrary out-of-domain or raw
- * transcripts as `discover_activities` fallback.
+ * `VicIntentKindSchema`.
+ *
+ * Precedence guarantees:
+ * 1. Repeat / explain / strict out-of-domain / static app help.
+ * 2. Active user-directed event draft cancel or update (including exact times
+ *    like "No, preferisco alle 16." before unsupported recommendation filters!).
+ * 3. Explicit user-directed event creation ("Organizza una partita a carte
+ *    domani alle 15.", "Vorrei creare un pranzo con i miei amici domenica.")
+ *    ALWAYS takes precedence over unsupported time-of-day refinements.
+ * 4. Generic recommendation requests ("Organizza qualcosa per me.") use the
+ *    LLM Organizer workflow (`workflow: "llm_organizer"`).
  */
 export function routeVicMessage(
   text: string,
   hasActivePlan = false,
+  hasActiveEventDraft = false,
 ): VicRouteResult {
   const normalized = text.trim().toLowerCase();
   if (!normalized) {
@@ -109,12 +126,12 @@ export function routeVicMessage(
   const isExplicitOutOfDomain =
     hasPhrase(
       normalized,
-      "(?:che\\s+tempo\\s+fa|previsioni\\s+meteo|meteo|piover[àa]|temperatura|capitale\\s+d|ricetta|come\\s+si\\s+(?:fa|cucina)|cucinare\\s+(?:la|il|un)|medicina|farmaco|mal\\s+di\\s+testa|dolore|sintomi|diagnosi|dottore|ospedale|partita\\s+di|calcio|borsa|azioni|politica|elezioni|barzelletta|poesia|traduci|che\\s+ore\\s+sono|che\\s+giorno\\s+[èe]|quanto\\s+fa\\s+\\d|notizie\\s+dal\\s+mondo|sanremo|televisione|in\\s+tv|oroscopo|pensione|bolletta)",
+      "(?:che\\s+tempo\\s+fa|previsioni\\s+meteo|meteo|piover[àa]|temperatura|capitale\\s+(?:della|dello|del|di|d['’])|ricetta|come\\s+si\\s+(?:fa|cucina)|cucinare\\s+(?:la|il|un)|medicina|farmaco|mal\\s+di\\s+testa|dolore|sintomi|diagnosi|dottore|ospedale|partita\\s+di\\s+calcio|calcio|borsa|azioni|politica|elezioni|barzelletta|poesia|traduci|che\\s+ore\\s+sono|che\\s+giorno\\s+[èe]|quanto\\s+fa\\s+\\d|notizie\\s+dal\\s+mondo|sanremo|televisione|in\\s+tv|oroscopo|pensione|bolletta)",
     ) || /^\s*\d+\s*[+\-*/x]\s*\d+/i.test(normalized);
 
   const hasViciniDomainAnchor = hasPhrase(
     normalized,
-    "(?:vicini|evento|eventi|attivit[àa]|incontro|incontri|passeggiat[ae]|caff[èe]|lettura|laboratorio|giardinaggio|mappa|invit[oi]|profilo|conoscenz[ae]|vicino|vicine|quartiere|compagnia|uscire|gruppo|amic[oi])",
+    "(?:vicini|evento|eventi|attivit[àa]|incontro|incontri|passeggiat[ae]|caff[èe]|lettura|laboratorio|giardinaggio|mappa|invit[oi]|profilo|conoscenz[ae]|vicino|vicine|quartiere|compagnia|uscire|gruppo|amic[oi]|carte|burraco|briscola|pranzo|cena|merenda)",
   );
 
   if (isExplicitOutOfDomain && !hasViciniDomainAnchor) {
@@ -135,10 +152,15 @@ export function routeVicMessage(
       return {
         intentKind: "app_help",
         replyIt:
-          "Nella sezione Scopri trovi la mappa del quartiere e l'elenco degli eventi. Se preferisci leggere con calma senza usare la mappa, tocca Vista Elenco.",
+          "Nella sezione Scopri trovi l'elenco e la mappa degli eventi del quartiere.",
       };
     }
-    if (hasPhrase(normalized, "(?:privacy|consens[oi]|caregiver|impostazioni|profilo)")) {
+    if (
+      hasPhrase(
+        normalized,
+        "(?:privacy|consens[oi]|caregiver|impostazioni|profilo)",
+      )
+    ) {
       return {
         intentKind: "app_help",
         replyIt:
@@ -149,17 +171,75 @@ export function routeVicMessage(
       return {
         intentKind: "app_help",
         replyIt:
-          "Nella sezione Eventi vedi i tuoi prossimi appuntamenti, gli inviti ricevuti e puoi creare un nuovo evento in un luogo pubblico.",
+          "Nella sezione Eventi vedi i tuoi prossimi appuntamenti, gli inviti ricevuti e puoi creare un nuovo evento in un luogo pubblico — oppure puoi chiedermi direttamente qui in chat di crearne uno.",
       };
     }
     return {
       intentKind: "app_help",
       replyIt:
-        "Con Vicini puoi rispondere alla Domanda del giorno nella Home, scoprire eventi su mappa o elenco in Scopri, gestire gli inviti in Eventi oppure chiedere a me di preparare proposte da confermare.",
+        "Con Vicini puoi scoprire eventi in Scopri, gestire gli inviti in Eventi, chiedermi proposte su misura oppure creare un evento insieme a me in un luogo pubblico.",
     };
   }
 
-  // 5. Unsupported refinements (honest limitation, zero false memory)
+  // 5. Generic recommendation requests MUST break out of any abandoned draft
+  //    e.g. "Organizza qualcosa per me." -> Workflow A (LLM Organizer)
+  const isGenericForMeRequest = hasPhrase(
+    normalized,
+    "(?:organizz(?:a|ami)|trova|cerca|proponi|consiglia)\\s+(?:qualcosa|un['’]?\\s*attivit[àa])\\s+per\\s+me",
+  );
+  if (isGenericForMeRequest) {
+    return {
+      intentKind: "organize_request",
+      workflow: "llm_organizer",
+      objectiveType: "discover_activities",
+      socialGoal: "balanced_activities",
+    };
+  }
+
+  // 6. Explicit user-directed event creation (Workflow B) — checked BEFORE
+  //    recommendation time-of-day refinements so exact times like "domani alle 15"
+  //    start an event creation draft rather than an unsupported refinement error.
+  if (isExplicitEventCreationRequest(normalized)) {
+    return {
+      intentKind: "organize_request",
+      workflow: "user_event_draft",
+      draftAction: "start",
+    };
+  }
+
+  // 7. Active event draft cancellation or field update/correction (e.g. "No, preferisco alle 16.")
+  if (hasActiveEventDraft) {
+    if (
+      hasPhrase(
+        normalized,
+        "(?:annulla(?:\\s+bozza|\\s+tutto)?|lascia\\s+stare|non\\s+importa|ricomincia|basta\\s+cos[ìi]|cancella\\s+bozza)",
+      )
+    ) {
+      return {
+        intentKind: "organize_request",
+        workflow: "user_event_draft",
+        draftAction: "cancel",
+      };
+    }
+
+    // Unless user explicitly switches to a generic recommendation starter, treat
+    // follow-up inputs (dates, times, venues, participants, corrections) as draft updates.
+    const switchesToGenericDiscovery =
+      hasPhrase(
+        normalized,
+        "(?:trova\\s+un['’]?attivit[àa]|vorrei\\s+fare\\s+nuove\\s+conoscenze|organizza\\s+qualcosa\\s+con\\s+i\\s+miei\\s+amici|mostrami\\s+un['’]?altra\\s+attivit[àa])",
+      );
+
+    if (!switchesToGenericDiscovery) {
+      return {
+        intentKind: "organize_request",
+        workflow: "user_event_draft",
+        draftAction: "update",
+      };
+    }
+  }
+
+  // 8. Unsupported refinements on recommendation plans (honest limitation, zero false memory)
   if (
     hasPhrase(
       normalized,
@@ -186,7 +266,7 @@ export function routeVicMessage(
     };
   }
 
-  // 6. Supported conversational follow-ups
+  // 9. Supported conversational follow-ups on recommendations
   if (
     hasPhrase(
       normalized,
@@ -234,15 +314,11 @@ export function routeVicMessage(
     return { intentKind: "refine_previous", refinement: "weekday" };
   }
 
-  // 7. Executable DEC-20 planner requests (strictly event-centered)
+  // 10. Executable DEC-20 planner requests (Workflow A — LLM Organizer)
   const hasExplicitOrganizeVerb =
     hasPhrase(normalized, "organizz(?:a|o|iamo|are)") ||
     hasPhrase(normalized, "invit(?:a|o|iamo|are)") ||
-    hasPhrase(normalized, "prepariamo") ||
-    hasPhrase(
-      normalized,
-      "cre(?:a|iamo|are)\\s+(?:un|una|un['’]|uno)?\\s*(?:evento|attivit[àa]|incontro|gruppo)",
-    );
+    hasPhrase(normalized, "prepariamo");
 
   const hasMaintainIntent = hasPhrase(
     normalized,
@@ -251,6 +327,7 @@ export function routeVicMessage(
   if (hasMaintainIntent && !hasExplicitOrganizeVerb) {
     return {
       intentKind: "organize_request",
+      workflow: "llm_organizer",
       objectiveType: "maintain_relationships",
     };
   }
@@ -279,6 +356,7 @@ export function routeVicMessage(
   if (hasExplicitOrganizeVerb || hasNeighborGroupRef) {
     return {
       intentKind: "organize_request",
+      workflow: "llm_organizer",
       objectiveType: "organize_neighbors_activity",
       ...(preferredDayGroup
         ? { preferredDayGroup, strictTimeConstraint: true }
@@ -296,6 +374,7 @@ export function routeVicMessage(
   if (hasNewConnectionsGoal) {
     return {
       intentKind: "organize_request",
+      workflow: "llm_organizer",
       objectiveType: "discover_activities",
       socialGoal: "meet_new_people_via_events",
       ...(preferredDayGroup
@@ -312,6 +391,7 @@ export function routeVicMessage(
   if (hasExploreHobbiesGoal) {
     return {
       intentKind: "organize_request",
+      workflow: "llm_organizer",
       objectiveType: "discover_activities",
       socialGoal: "explore_hobbies",
       ...(preferredDayGroup
@@ -335,6 +415,7 @@ export function routeVicMessage(
   if (hasExplicitActivityIntent) {
     return {
       intentKind: "organize_request",
+      workflow: "llm_organizer",
       objectiveType: "discover_activities",
       socialGoal: "balanced_activities",
       ...(preferredDayGroup
@@ -348,7 +429,7 @@ export function routeVicMessage(
     return { intentKind: "refine_previous", refinement: "another_activity" };
   }
 
-  // 8. Polite acknowledgement or ambiguous request
+  // 11. Polite acknowledgement or ambiguous request
   if (hasPhrase(normalized, "(?:grazie|molto\\s+gentile)")) {
     return {
       intentKind: "app_help",
@@ -369,7 +450,7 @@ export function routeVicMessage(
     };
   }
 
-  // 9. Strict fallback: unrelated inputs never route to discover_activities
+  // 12. Strict fallback: unrelated inputs never route to discover_activities
   return {
     intentKind: "out_of_domain",
     replyIt: VIC_OUT_OF_DOMAIN_REPLY_IT,

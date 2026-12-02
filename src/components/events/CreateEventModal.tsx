@@ -19,18 +19,22 @@ import {
   getNeighborhoodLabel,
 } from "@/lib/format";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
+import {
+  addDaysToDateStr,
+  getRomeDateParts,
+  romeLocalToIso,
+} from "@/lib/vic-event-draft";
 
 interface CreateEventModalProps {
   open: boolean;
   connections: ConnectionSummaryDTO[];
   onClose: () => void;
-  onCreated: () => void | Promise<void>;
+  onCreated: (meta: { isDemoFallback: boolean }) => void | Promise<void>;
 }
 
 function defaultDateValue(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 2);
-  return d.toISOString().slice(0, 10);
+  const today = getRomeDateParts(new Date());
+  return addDaysToDateStr(today.dateStr, 2);
 }
 
 export function CreateEventModal({
@@ -96,9 +100,9 @@ export function CreateEventModal({
       setError("Aggiungi una breve descrizione (almeno 10 caratteri).");
       return false;
     }
-    const startIso = new Date(`${dateStr}T${startTime}:00`).toISOString();
-    const endIso = new Date(`${dateStr}T${endTime}:00`).toISOString();
-    if (Date.parse(endIso) <= Date.parse(startIso)) {
+    const startIso = romeLocalToIso(dateStr, startTime);
+    const endIso = romeLocalToIso(dateStr, endTime);
+    if (!startIso || !endIso || Date.parse(endIso) <= Date.parse(startIso)) {
       setError("L'orario di fine deve essere successivo all'orario di inizio.");
       return false;
     }
@@ -110,11 +114,12 @@ export function CreateEventModal({
   }
 
   async function handlePublish() {
+    if (submitting) return;
     setSubmitting(true);
     setError(null);
     try {
-      const startsAt = new Date(`${dateStr}T${startTime}:00`).toISOString();
-      const endsAt = new Date(`${dateStr}T${endTime}:00`).toISOString();
+      const startsAt = romeLocalToIso(dateStr, startTime);
+      const endsAt = romeLocalToIso(dateStr, endTime);
       const payload: CreateEventRequest = {
         title: title.trim(),
         description: description.trim(),
@@ -127,12 +132,12 @@ export function CreateEventModal({
         accessibilityTags,
         ...(inviteIds.length > 0 ? { inviteConnectionIds: inviteIds } : {}),
       };
-      await viciniApi.createEvent(payload);
+      const res = await viciniApi.createEvent(payload);
       setConfirmOpen(false);
       setTitle("");
       setDescription("");
       setInviteIds([]);
-      await onCreated();
+      await onCreated({ isDemoFallback: res.isDemoFallback });
       onClose();
     } catch (err) {
       setConfirmOpen(false);

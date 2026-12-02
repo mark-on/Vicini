@@ -18,6 +18,7 @@ import type {
   SocialDiscoveryGoal,
 } from "@/contracts";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
+import type { VicEventDraftState } from "@/lib/vic-event-draft";
 
 export interface AppCounts {
   connectionsCount: number;
@@ -32,6 +33,7 @@ export interface VicChatMessage {
   textIt: string;
   plan?: OrganizationPlanDTO;
   planIsDemo?: boolean;
+  draftControl?: "dateStr" | "startTime" | "venueId" | "confirm";
   showEventsLink?: boolean;
   showScopriLink?: boolean;
   showProfiloLink?: boolean;
@@ -47,6 +49,7 @@ export interface VicConversationState {
   activeStrictTimeConstraint: boolean;
   excludedEventIds: string[];
   confirmedIds: Record<string, boolean>;
+  activeEventDraft: VicEventDraftState | null;
   voiceOutputEnabled: boolean;
 }
 
@@ -64,6 +67,7 @@ export function createInitialVicConversation(
     activeStrictTimeConstraint: false,
     excludedEventIds: [],
     confirmedIds: {},
+    activeEventDraft: null,
     voiceOutputEnabled,
   };
 }

@@ -17,8 +17,6 @@ import {
   RequestConnectionResponseSchema,
   RespondConnectionResponseSchema,
   RespondInvitationResponseSchema,
-  SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
-  SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE,
   SwitchSessionResponseSchema,
   UpdateCaregiverGrantsResponseSchema,
   type ApiErrorCode,
@@ -39,8 +37,8 @@ import {
   type GetSessionResponse,
   type InterestOverrideRequest,
   type InterestOverrideResponse,
-  type InvitationsListResponse,
   type InvitationDirection,
+  type InvitationsListResponse,
   type OrganizationPlanDTO,
   type OrganizeRequestDTO,
   type RequestConnectionResponse,
@@ -53,16 +51,28 @@ import {
 } from "@/contracts";
 import type { ZodType } from "zod";
 import {
-  buildDemoOrganizationPlan,
-  DEMO_CONNECTIONS,
-  DEMO_DAILY_QUESTION,
-  DEMO_EVENTS_DETAILED,
-  DEMO_INVITATIONS,
-  DEMO_PROFILE,
-  DEMO_SESSION,
-  getDemoEventList,
-  toEventSummary,
-} from "@/mocks/demo-data";
+  answerMockDailyQuestion,
+  confirmMockProposal,
+  createMockEvent,
+  DemoMockError,
+  getMockCaregiverGrants,
+  getMockCaregiverSummary,
+  getMockDailyQuestionToday,
+  getMockEventDetail,
+  getMockProfile,
+  getMockSession,
+  joinMockEvent,
+  leaveMockEvent,
+  listMockConnections,
+  listMockEvents,
+  listMockInvitations,
+  organizeMockPlan,
+  overrideMockInterest,
+  respondMockInvitation,
+  switchMockSession,
+  updateMockCaregiverGrants,
+  updateMockProfile,
+} from "@/mocks/mock-store";
 
 export class ViciniApiError extends Error {
   public readonly status: number;
@@ -90,6 +100,21 @@ export interface ApiResult<T> {
 
 export function isExplicitMockMode(): boolean {
   return process.env.NEXT_PUBLIC_USE_MOCKS === "true";
+}
+
+function runMockOp<T>(fn: () => T): ApiResult<T> {
+  try {
+    return { data: fn(), isDemoFallback: true };
+  } catch (err) {
+    if (err instanceof DemoMockError) {
+      throw new ViciniApiError(err.message, err.status, err.code);
+    }
+    throw new ViciniApiError(
+      "Operazione dimostrativa non riuscita. Riprova.",
+      500,
+      "INTERNAL_ERROR",
+    );
+  }
 }
 
 async function requestJson<T>(
@@ -187,7 +212,7 @@ export interface EventQueryParams {
 export const viciniApi = {
   async getSession(): Promise<ApiResult<GetSessionResponse>> {
     if (isExplicitMockMode()) {
-      return { data: DEMO_SESSION, isDemoFallback: true };
+      return runMockOp(() => getMockSession());
     }
     const data = await requestJson("/api/session", GetSessionResponseSchema);
     return { data, isDemoFallback: false };
@@ -195,34 +220,27 @@ export const viciniApi = {
 
   async switchSession(userId: string): Promise<ApiResult<SwitchSessionResponse>> {
     if (isExplicitMockMode()) {
-      const persona =
-        DEMO_SESSION.demoPersonas.find((p) => p.userId === userId) ??
-        DEMO_SESSION.demoPersonas[0]!;
-      return {
-        data: {
-          activeUser: {
-            userId: persona.userId,
-            displayName: persona.displayName,
-            role: persona.role,
-            timezone: "Europe/Rome",
-            neighborhood: persona.neighborhood,
-          },
-        },
-        isDemoFallback: true,
-      };
+      return runMockOp(() => switchMockSession(userId));
     }
-    const data = await requestJson("/api/session/switch", SwitchSessionResponseSchema, {
-      method: "POST",
-      body: JSON.stringify({ userId }),
-    });
+    const data = await requestJson(
+      "/api/session/switch",
+      SwitchSessionResponseSchema,
+      {
+        method: "POST",
+        body: JSON.stringify({ userId }),
+      },
+    );
     return { data, isDemoFallback: false };
   },
 
   async getProfile(): Promise<ApiResult<GetProfileResponse>> {
     if (isExplicitMockMode()) {
-      return { data: DEMO_PROFILE, isDemoFallback: true };
+      return runMockOp(() => getMockProfile());
     }
-    const data = await requestJson("/api/users/me/profile", GetProfileResponseSchema);
+    const data = await requestJson(
+      "/api/users/me/profile",
+      GetProfileResponseSchema,
+    );
     return { data, isDemoFallback: false };
   },
 
@@ -230,38 +248,16 @@ export const viciniApi = {
     patch: UpdateProfileRequest,
   ): Promise<ApiResult<GetProfileResponse>> {
     if (isExplicitMockMode()) {
-      const next: GetProfileResponse = {
-        ...DEMO_PROFILE,
-        profile: {
-          ...DEMO_PROFILE.profile,
-          neighborhood: patch.neighborhood ?? DEMO_PROFILE.profile.neighborhood,
-          noveltyPreference:
-            patch.noveltyPreference ?? DEMO_PROFILE.profile.noveltyPreference,
-          socialActivityPace:
-            patch.socialActivityPace ?? DEMO_PROFILE.profile.socialActivityPace,
-          requiresStepFreeAccess:
-            patch.requiresStepFreeAccess ?? DEMO_PROFILE.profile.requiresStepFreeAccess,
-          discoverable: patch.discoverable ?? DEMO_PROFILE.profile.discoverable,
-          showInEventLists:
-            patch.showInEventLists ?? DEMO_PROFILE.profile.showInEventLists,
-          allowGroupPlanningInterests:
-            patch.allowGroupPlanningInterests ??
-            DEMO_PROFILE.profile.allowGroupPlanningInterests,
-          allowGroupPlanningAvailability:
-            patch.allowGroupPlanningAvailability ??
-            DEMO_PROFILE.profile.allowGroupPlanningAvailability,
-          bioIt: patch.bioIt ?? DEMO_PROFILE.profile.bioIt,
-          updatedAt: new Date().toISOString(),
-        },
-        explicitInterests: patch.explicitInterests ?? DEMO_PROFILE.explicitInterests,
-        availabilities: patch.availabilities ?? DEMO_PROFILE.availabilities,
-      };
-      return { data: next, isDemoFallback: true };
+      return runMockOp(() => updateMockProfile(patch));
     }
-    const data = await requestJson("/api/users/me/profile", GetProfileResponseSchema, {
-      method: "PUT",
-      body: JSON.stringify(patch),
-    });
+    const data = await requestJson(
+      "/api/users/me/profile",
+      GetProfileResponseSchema,
+      {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      },
+    );
     return { data, isDemoFallback: false };
   },
 
@@ -269,14 +265,7 @@ export const viciniApi = {
     payload: InterestOverrideRequest,
   ): Promise<ApiResult<InterestOverrideResponse>> {
     if (isExplicitMockMode()) {
-      return {
-        data: {
-          explicitInterests: DEMO_PROFILE.explicitInterests,
-          suppressedTags: payload.action === "suppress" ? [payload.tag] : [],
-          effectiveWeights: DEMO_PROFILE.effectiveWeights,
-        },
-        isDemoFallback: true,
-      };
+      return runMockOp(() => overrideMockInterest(payload));
     }
     const data = await requestJson(
       "/api/users/me/interest-overrides",
@@ -291,7 +280,7 @@ export const viciniApi = {
 
   async getDailyQuestionToday(): Promise<ApiResult<DailyQuestionTodayResponse>> {
     if (isExplicitMockMode()) {
-      return { data: DEMO_DAILY_QUESTION, isDemoFallback: true };
+      return runMockOp(() => getMockDailyQuestionToday());
     }
     const data = await requestJson(
       "/api/daily-question/today",
@@ -304,21 +293,7 @@ export const viciniApi = {
     payload: DailyQuestionAnswerRequest,
   ): Promise<ApiResult<DailyQuestionAnswerResponse>> {
     if (isExplicitMockMode()) {
-      const chosen = DEMO_DAILY_QUESTION.question?.options.find(
-        (o) => o.optionId === payload.selectedOptionId,
-      );
-      return {
-        data: {
-          recorded: true,
-          idempotentReplay: false,
-          revisionApplied: Boolean(payload.allowRevision),
-          status: payload.status,
-          affectedInterests: chosen
-            ? chosen.interestMappings.map((m) => m.tag)
-            : [],
-        },
-        isDemoFallback: true,
-      };
+      return runMockOp(() => answerMockDailyQuestion(payload));
     }
     const data = await requestJson(
       "/api/daily-question/answer",
@@ -335,33 +310,7 @@ export const viciniApi = {
     params: EventQueryParams = {},
   ): Promise<ApiResult<EventListResponse>> {
     if (isExplicitMockMode()) {
-      const base = getDemoEventList();
-      const filtered = base.events.filter((e) => {
-        if (params.category && e.categoryTag !== params.category) return false;
-        if (params.neighborhood && e.neighborhood !== params.neighborhood) return false;
-        if (params.hasSpotsOnly && e.spotsRemaining <= 0) return false;
-        if (params.q && !e.title.toLowerCase().includes(params.q.toLowerCase())) {
-          return false;
-        }
-        if (params.scope === "mine") {
-          return e.viewerStatus === "joined" || e.viewerStatus === "organizer";
-        }
-        if (params.scope === "past") {
-          return Date.parse(e.startsAt) <= Date.now();
-        }
-        if (params.scope === "upcoming") {
-          return Date.parse(e.startsAt) > Date.now();
-        }
-        return true;
-      });
-      return {
-        data: {
-          events: filtered,
-          total: filtered.length,
-          mapDefaults: base.mapDefaults,
-        },
-        isDemoFallback: true,
-      };
+      return runMockOp(() => listMockEvents(params));
     }
 
     const qs = new URLSearchParams();
@@ -386,9 +335,7 @@ export const viciniApi = {
 
   async getEventDetail(id: string): Promise<ApiResult<EventDetailResponse>> {
     if (isExplicitMockMode()) {
-      const found =
-        DEMO_EVENTS_DETAILED.find((e) => e.id === id) ?? DEMO_EVENTS_DETAILED[0]!;
-      return { data: { event: found }, isDemoFallback: true };
+      return runMockOp(() => ({ event: getMockEventDetail(id) }));
     }
     const data = await requestJson(
       `/api/events/${encodeURIComponent(id)}`,
@@ -400,6 +347,9 @@ export const viciniApi = {
   async createEvent(
     payload: CreateEventRequest,
   ): Promise<ApiResult<CreateEventResponse>> {
+    if (isExplicitMockMode()) {
+      return runMockOp(() => createMockEvent(payload));
+    }
     const data = await requestJson("/api/events", CreateEventResponseSchema, {
       method: "POST",
       body: JSON.stringify(payload),
@@ -409,16 +359,7 @@ export const viciniApi = {
 
   async joinEvent(eventId: string): Promise<ApiResult<EventParticipationResponse>> {
     if (isExplicitMockMode()) {
-      const evt = DEMO_EVENTS_DETAILED.find((e) => e.id === eventId);
-      return {
-        data: {
-          eventId,
-          status: "joined",
-          participantCount: (evt?.participantCount ?? 2) + 1,
-          spotsRemaining: Math.max(0, (evt?.spotsRemaining ?? 4) - 1),
-        },
-        isDemoFallback: true,
-      };
+      return runMockOp(() => joinMockEvent(eventId));
     }
     const data = await requestJson(
       `/api/events/${encodeURIComponent(eventId)}/join`,
@@ -430,16 +371,7 @@ export const viciniApi = {
 
   async leaveEvent(eventId: string): Promise<ApiResult<EventParticipationResponse>> {
     if (isExplicitMockMode()) {
-      const evt = DEMO_EVENTS_DETAILED.find((e) => e.id === eventId);
-      return {
-        data: {
-          eventId,
-          status: "left",
-          participantCount: Math.max(0, (evt?.participantCount ?? 3) - 1),
-          spotsRemaining: (evt?.spotsRemaining ?? 4) + 1,
-        },
-        isDemoFallback: true,
-      };
+      return runMockOp(() => leaveMockEvent(eventId));
     }
     const data = await requestJson(
       `/api/events/${encodeURIComponent(eventId)}/leave`,
@@ -453,7 +385,7 @@ export const viciniApi = {
     direction: InvitationDirection = "received",
   ): Promise<ApiResult<InvitationsListResponse>> {
     if (isExplicitMockMode()) {
-      return { data: DEMO_INVITATIONS, isDemoFallback: true };
+      return runMockOp(() => listMockInvitations(direction));
     }
     const data = await requestJson(
       `/api/invitations?direction=${encodeURIComponent(direction)}`,
@@ -466,6 +398,9 @@ export const viciniApi = {
     invitationId: string,
     action: "accept" | "decline",
   ): Promise<ApiResult<RespondInvitationResponse>> {
+    if (isExplicitMockMode()) {
+      return runMockOp(() => respondMockInvitation(invitationId, action));
+    }
     const data = await requestJson(
       `/api/invitations/${encodeURIComponent(invitationId)}/respond`,
       RespondInvitationResponseSchema,
@@ -479,7 +414,7 @@ export const viciniApi = {
 
   async listConnections(): Promise<ApiResult<ConnectionsListResponse>> {
     if (isExplicitMockMode()) {
-      return { data: DEMO_CONNECTIONS, isDemoFallback: true };
+      return runMockOp(() => listMockConnections());
     }
     const data = await requestJson(
       "/api/connections",
@@ -525,13 +460,7 @@ export const viciniApi = {
     payload: OrganizeRequestDTO,
   ): Promise<ApiResult<OrganizationPlanDTO>> {
     if (isExplicitMockMode()) {
-      return {
-        data: buildDemoOrganizationPlan(
-          payload.objective.objectiveType,
-          DEMO_EVENTS_DETAILED.map(toEventSummary),
-        ),
-        isDemoFallback: true,
-      };
+      return runMockOp(() => organizeMockPlan(payload));
     }
     const data = await requestJson(
       "/api/planner/organize",
@@ -548,6 +477,9 @@ export const viciniApi = {
     proposalId: string,
     body: ConfirmProposalBody = {},
   ): Promise<ApiResult<ConfirmProposalResponse>> {
+    if (isExplicitMockMode()) {
+      return runMockOp(() => confirmMockProposal(proposalId));
+    }
     const data = await requestJson(
       `/api/planner/proposals/${encodeURIComponent(proposalId)}/confirm`,
       ConfirmProposalResponseSchema,
@@ -566,10 +498,7 @@ export const viciniApi = {
     seniorId: string,
   ): Promise<ApiResult<CaregiverSummaryResponse>> {
     if (isExplicitMockMode()) {
-      return {
-        data: SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
-        isDemoFallback: true,
-      };
+      return runMockOp(() => getMockCaregiverSummary());
     }
     const data = await requestJson(
       `/api/caregiver/summary/${encodeURIComponent(seniorId)}`,
@@ -580,10 +509,7 @@ export const viciniApi = {
 
   async getCaregiverGrants(): Promise<ApiResult<GetCaregiverGrantsResponse>> {
     if (isExplicitMockMode()) {
-      return {
-        data: SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE,
-        isDemoFallback: true,
-      };
+      return runMockOp(() => getMockCaregiverGrants());
     }
     const data = await requestJson(
       "/api/users/me/caregiver-grants",
@@ -596,26 +522,7 @@ export const viciniApi = {
     payload: UpdateCaregiverGrantsRequest,
   ): Promise<ApiResult<UpdateCaregiverGrantsResponse>> {
     if (isExplicitMockMode()) {
-      const base = SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE.relationships[0]!;
-      const nextStatus = payload.relationshipStatus ?? "active";
-      const grantedScopes =
-        nextStatus === "revoked"
-          ? []
-          : (Object.entries(payload.grants)
-              .filter(([, enabled]) => enabled)
-              .map(([scope]) => scope) as UpdateCaregiverGrantsResponse["grantedScopes"]);
-      return {
-        data: {
-          ...base,
-          caregiverUserId: payload.caregiverUserId,
-          relationshipStatus: nextStatus,
-          grants: payload.grants,
-          grantedScopes,
-          updatedAt: new Date().toISOString(),
-          revokedAt: nextStatus === "revoked" ? new Date().toISOString() : null,
-        },
-        isDemoFallback: true,
-      };
+      return runMockOp(() => updateMockCaregiverGrants(payload));
     }
     const data = await requestJson(
       "/api/users/me/caregiver-grants",
