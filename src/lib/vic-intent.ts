@@ -405,7 +405,7 @@ export function routeVicMessage(
   const hasExplicitActivityIntent =
     hasPhrase(
       normalized,
-      "(?:trova|cerca|cerco|proponi|consiglia|vorrei\\s+fare|mi\\s+piacerebbe|voglio\\s+fare|quali|che|ci\\s+sono)\\s+.*?(?:attivit[àa]|event[oi]|incontr[oi]|passeggiat[ae]|caff[èe]|lettura|laboratori[oi]|giardinaggio|ceramica|pittura|muse[oi]|cinema|teatro|musica|carte|ginnastica|fotografia|qualcosa\\s+da\\s+fare|uscire)",
+      "(?:trov(?:a|ami)|cerc(?:a|ami|o)|propon(?:i|imi)|consigli(?:a|ami)|vorrei\\s+fare|mi\\s+piacerebbe|voglio\\s+fare|quali|che|ci\\s+sono)\\s+.*?(?:attivit[àa]|event[oi]|incontr[oi]|passeggiat[ae]|caff[èe]|lettura|laboratori[oi]|giardinaggio|ceramica|pittura|muse[oi]|cinema|teatro|musica|carte|ginnastica|fotografia|qualcosa\\s+da\\s+fare|uscire)",
     ) ||
     hasPhrase(
       normalized,

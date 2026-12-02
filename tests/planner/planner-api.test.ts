@@ -382,9 +382,30 @@ describe("Planner HTTP Routes End-to-End Integration (T2.2)", () => {
 
   it("Strategy 2 (canonical discover_activities + socialGoal=meet_new_people_via_events AND meet_new_people_via_activity): returns event proposals only and defensively rejects legacy persisted discoverable_person proposals", async () => {
     const db = getDb();
-    // Ensure a seeded event has >= 3 visible participants (with new non-connected people) so NEW_PEOPLE_OPPORTUNITY is emitted
+    // Ensure a seeded event has >= 3 visible non-connected participants so NEW_PEOPLE_OPPORTUNITY is emitted (minimumAnonymousNewPeople = 3)
     const now = new Date().toISOString();
-    for (const uid of ["usr_carlo", "usr_lucia"]) {
+    db.insert(users)
+      .values({
+        id: "usr_elena_social_test",
+        email: "usr_elena_social_test@example.invalid",
+        role: "senior",
+        displayName: "Elena Test",
+        demoNote: "Synthetic test guest",
+        createdAt: now,
+      })
+      .onConflictDoNothing()
+      .run();
+    db.insert(profiles)
+      .values({
+        userId: "usr_elena_social_test",
+        ageRange: "70-79",
+        neighborhood: "porta_venezia",
+        showInEventLists: true,
+        updatedAt: now,
+      })
+      .onConflictDoNothing()
+      .run();
+    for (const uid of ["usr_carlo", "usr_lucia", "usr_elena_social_test"]) {
       db.update(profiles)
         .set({ showInEventLists: true })
         .where(eq(profiles.userId, uid))
