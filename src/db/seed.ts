@@ -5,6 +5,7 @@ import {
   SYNTHETIC_EVENT_SUMMARY_WALK,
   SYNTHETIC_SESSION_RESPONSE,
 } from "../contracts";
+import { additionalDailyQuestions } from "./daily-question-catalog";
 import type { getDb } from "./client";
 import { availabilities, events, interests, participations, profiles, questions, relationships, users, venues } from "./schema";
 
@@ -48,6 +49,7 @@ export function seedDemo(db: ReturnType<typeof getDb>, reference: string) {
         requesterId: "usr_maria", addresseeId: neighbor, status: "accepted", createdAt: now, updatedAt: now,
       }).onConflictDoNothing().run();
     }
+    for (const question of additionalDailyQuestions) tx.insert(questions).values({ id: question.id, question }).onConflictDoNothing().run();
     const question = SYNTHETIC_DAILY_QUESTION_TODAY.question;
     if (question) tx.insert(questions).values({ id: question.id, question: { ...question, presentationType: "text_options", options: question.options.map((option) => ({ ...option, imageAssetPath: null })) } }).onConflictDoNothing().run();
     const examples = [

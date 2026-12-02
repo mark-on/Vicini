@@ -7,7 +7,8 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { SYNTHETIC_SESSION_RESPONSE, type PersistableProposalRecord } from "@/contracts";
 import { getDb } from "@/db/client";
 import * as schema from "@/db/schema";
-import { events, profiles } from "@/db/schema";
+import { ne } from "drizzle-orm";
+import { events, profiles, questions } from "@/db/schema";
 import { seedDemo } from "@/db/seed";
 import { readProfile } from "@/domain/profile";
 import { recordAnswer, todayQuestion } from "@/services/daily-question";
@@ -29,6 +30,7 @@ beforeAll(async () => {
   opened = true;
   db.$client.exec(statements.join("\n"));
   seedDemo(db, new Date().toISOString().slice(0, 10));
+  db.update(questions).set({ isActive: false }).where(ne(questions.id, "dq_10")).run();
 });
 
 afterAll(() => {
