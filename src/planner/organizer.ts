@@ -15,6 +15,7 @@ import {
   readGeminiConfigFromEnv,
   type LLMDecisionClient,
 } from "./llmClient";
+import { OpenRouterOrganizerClient } from "./openRouterClient";
 import {
   pruneInvalidOptionsForFallback,
   validateDecision,
@@ -23,8 +24,11 @@ import {
 
 const sharedDefaultClients = new Map<string, GeminiOrganizerClient>();
 
-function getSharedDefaultGeminiClient(): GeminiOrganizerClient {
+function getDefaultOrganizerClient(): LLMDecisionClient {
   const cfg = readGeminiConfigFromEnv();
+  if (cfg.provider === "openrouter") {
+    return new OpenRouterOrganizerClient(process.env.OPENROUTER_API_KEY?.trim(), cfg.model);
+  }
   const cacheKey = `${cfg.provider ?? "unset"}|${cfg.model ?? ""}|${cfg.thinkingLevel ?? ""}|${cfg.apiKey ?? ""}`;
   let client = sharedDefaultClients.get(cacheKey);
   if (!client) {
@@ -84,7 +88,7 @@ export async function organizeFromEnvelope(
     };
   }
 
-  const llmClient = deps.llmClient ?? getSharedDefaultGeminiClient();
+  const llmClient = deps.llmClient ?? getDefaultOrganizerClient();
 
   // Step 2: Invoke single runtime LLM with ONLY pseudonymized PlannerContextDTO
   const providerResult = await llmClient.decide(envelope.plannerContext);
