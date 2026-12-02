@@ -11,22 +11,18 @@ import React, {
 import type {
   DemoPersonaSummaryDTO,
   NoveltyPreference,
+  ObjectiveType,
   OrganizationPlanDTO,
   PreferredDayGroup,
   SessionUserDTO,
+  SocialDiscoveryGoal,
 } from "@/contracts";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
-import type { VicSupportedObjectiveType } from "@/lib/vic-intent";
 
 export interface AppCounts {
   connectionsCount: number;
   upcomingEventsCount: number;
   pendingInvitationsCount: number;
-}
-
-export interface VicQuickReply {
-  label: string;
-  promptText: string;
 }
 
 export interface VicChatMessage {
@@ -36,7 +32,6 @@ export interface VicChatMessage {
   textIt: string;
   plan?: OrganizationPlanDTO;
   planIsDemo?: boolean;
-  quickReplies?: VicQuickReply[];
   showEventsLink?: boolean;
   showScopriLink?: boolean;
   showProfiloLink?: boolean;
@@ -45,7 +40,8 @@ export interface VicChatMessage {
 export interface VicConversationState {
   ownerUserId: string | null;
   messages: VicChatMessage[];
-  activeObjective: VicSupportedObjectiveType | null;
+  activeObjective: ObjectiveType | null;
+  activeSocialGoal?: SocialDiscoveryGoal;
   activeNovelty?: NoveltyPreference;
   activePreferredDayGroup: PreferredDayGroup;
   activeStrictTimeConstraint: boolean;
@@ -54,23 +50,15 @@ export interface VicConversationState {
   voiceOutputEnabled: boolean;
 }
 
-export const INITIAL_VIC_WELCOME_TEXT_IT =
-  "Ciao! Sono Vic, il tuo assistente per trovare eventi, organizzare incontri con i tuoi vicini o usare Vicini. Puoi parlarmi oppure scrivere qui sotto: sei sempre tu a confermare.";
-
 export function createInitialVicConversation(
   ownerUserId: string | null = null,
   voiceOutputEnabled = true,
 ): VicConversationState {
   return {
     ownerUserId,
-    messages: [
-      {
-        id: "vic_welcome",
-        role: "assistant",
-        textIt: INITIAL_VIC_WELCOME_TEXT_IT,
-      },
-    ],
+    messages: [],
     activeObjective: null,
+    activeSocialGoal: undefined,
     activeNovelty: undefined,
     activePreferredDayGroup: "any",
     activeStrictTimeConstraint: false,
@@ -140,6 +128,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [toast]);
 
   const resetVicConversation = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
     setVicConversation((prev) =>
       createInitialVicConversation(
         sessionUser?.userId ?? null,
@@ -230,12 +221,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const switchPersona = useCallback(
     async (userId: string) => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
       try {
         const switched = await viciniApi.switchSession(userId);
         const nextUser = switched.data.activeUser;
         setSessionUser(nextUser);
         setIsDemoFallback(switched.isDemoFallback);
-        // Clear Vic conversation history immediately on persona switch
+        // Clear Vic conversation history and pending audio on persona switch
         setVicConversation((prev) =>
           createInitialVicConversation(nextUser.userId, prev.voiceOutputEnabled),
         );

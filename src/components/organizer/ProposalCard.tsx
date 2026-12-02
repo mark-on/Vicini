@@ -1,13 +1,12 @@
 "use client";
 
 import React from "react";
-import { Calendar, CheckCircle2, MapPin, Sparkles, Users } from "lucide-react";
+import { Calendar, CheckCircle2, MapPin } from "lucide-react";
 import type { HydratedProposalDTO } from "@/contracts";
-import { Badge, Button, Card } from "@/components/ui/Primitives";
+import { Button } from "@/components/ui/Primitives";
 import {
   formatEventDateTile,
   formatEventTimeRangeIt,
-  getAccessibilityLabel,
   getNeighborhoodLabel,
 } from "@/lib/format";
 
@@ -18,176 +17,83 @@ interface ProposalCardProps {
   onRequestConfirm: (proposal: HydratedProposalDTO) => void;
 }
 
+/**
+ * Compact, readable event proposal card embedded inside Vic assistant messages.
+ * Displays strictly essential event information (title, date/time, public venue,
+ * short explanation, and explicit confirmation button) with zero debug metadata.
+ */
 export function ProposalCard({
   proposal,
   confirmed,
   busy,
   onRequestConfirm,
 }: ProposalCardProps) {
-  if (proposal.proposalType === "discoverable_person") {
-    return null;
-  }
-
-  const noveltyBadge =
-    proposal.noveltyBucket === "stretch"
-      ? "Piccola novità per te"
-      : "In linea con i tuoi interessi";
+  const isEvent = proposal.proposalType === "existing_event";
+  const title = isEvent ? proposal.event.title : proposal.activityDraft.title;
+  const startsAt = isEvent
+    ? proposal.event.startsAt
+    : proposal.activityDraft.startsAt;
+  const endsAt = isEvent ? proposal.event.endsAt : proposal.activityDraft.endsAt;
+  const venueText = isEvent
+    ? `${proposal.event.venueName} · ${getNeighborhoodLabel(proposal.event.neighborhood)}`
+    : `${proposal.activityDraft.venueName} · ${getNeighborhoodLabel(proposal.activityDraft.neighborhood)}`;
+  const shortReason = proposal.reasonsIt[0] ?? "";
+  const dateTile = formatEventDateTile(startsAt);
+  const timeRange = formatEventTimeRangeIt(startsAt, endsAt);
 
   return (
-    <Card tone="white" className="space-y-4 border-2 border-[#E2DED4]">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={proposal.noveltyBucket === "stretch" ? "peach" : "sage"}>
-          <Sparkles className="h-4 w-4" aria-hidden="true" />
-          {noveltyBadge}
-        </Badge>
-        {confirmed ? (
-          <Badge tone="sage">
-            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-            Confermato
-          </Badge>
-        ) : null}
-      </div>
+    <div className="rounded-2xl border border-[#DFDBD0] bg-white p-4 space-y-2.5 shadow-[0_1px_6px_rgba(15,23,42,0.04)]">
+      <h3 className="text-[20px] font-extrabold leading-snug text-[#0F172A]">
+        {title}
+      </h3>
 
-      {proposal.proposalType === "existing_event" ? (
-        <div className="space-y-2">
-          <h3 className="text-[21px] font-extrabold text-[#0F172A]">
-            {proposal.event.title}
-          </h3>
-          <p className="text-[17px] text-[#292524]">
-            <Calendar className="mr-1.5 inline h-5 w-5 text-[#1B5E4A]" />
-            <strong>
-              {formatEventDateTile(proposal.event.startsAt).weekday}{" "}
-              {formatEventDateTile(proposal.event.startsAt).dayMonth}
-            </strong>{" "}
-            ·{" "}
-            {formatEventTimeRangeIt(
-              proposal.event.startsAt,
-              proposal.event.endsAt,
-            )}
-          </p>
-          <p className="text-[17px] text-[#292524]">
-            <MapPin className="mr-1.5 inline h-5 w-5 text-[#C8470B]" />
-            {proposal.event.locationLabel} (
-            {getNeighborhoodLabel(proposal.event.neighborhood)})
-          </p>
-          <p className="text-[17px] font-semibold text-[#14532D]">
-            {proposal.event.spotsRemaining} posti disponibili su{" "}
-            {proposal.event.maxParticipants}
-          </p>
-          {proposal.event.accessibilityTags.length > 0 ? (
-            <div className="flex flex-wrap gap-2 pt-1">
-              {proposal.event.accessibilityTags.map((tag) => (
-                <Badge key={tag} tone="sky">
-                  {getAccessibilityLabel(tag)}
-                </Badge>
-              ))}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {proposal.proposalType === "neighbor_activity_draft" ? (
-        <div className="space-y-2.5">
-          <Badge tone="lavender">Bozza di attività con i tuoi vicini</Badge>
-          <h3 className="text-[21px] font-extrabold text-[#0F172A]">
-            {proposal.activityDraft.title}
-          </h3>
-          <p className="text-[17px] text-[#292524]">
-            {proposal.activityDraft.description}
-          </p>
-          <p className="text-[17px] text-[#292524]">
-            <Calendar className="mr-1.5 inline h-5 w-5 text-[#1B5E4A]" />
-            <strong>
-              {formatEventDateTile(proposal.activityDraft.startsAt).weekday}{" "}
-              {formatEventDateTile(proposal.activityDraft.startsAt).dayMonth}
-            </strong>{" "}
-            ·{" "}
-            {formatEventTimeRangeIt(
-              proposal.activityDraft.startsAt,
-              proposal.activityDraft.endsAt,
-            )}
-          </p>
-          <p className="text-[17px] text-[#292524]">
-            <MapPin className="mr-1.5 inline h-5 w-5 text-[#C8470B]" />
-            {proposal.activityDraft.locationLabel}
-          </p>
-          <div className="rounded-2xl border border-[#D8D4C9] bg-[#FAF9F6] p-3.5">
-            <p className="flex items-center gap-2 text-[17px] font-bold text-[#0F172A]">
-              <Users className="h-5 w-5 text-[#1D4ED8]" />
-              Persone da invitare (libere di accettare)
-            </p>
-            <ul className="mt-2 space-y-1 text-[16px] text-[#292524]">
-              {proposal.activityDraft.suggestedParticipants.map((p) => (
-                <li key={p.userId}>
-                  <strong>{p.displayName}</strong> (
-                  {getNeighborhoodLabel(p.neighborhood)}) —{" "}
-                  {p.availabilityStatus === "compatible"
-                    ? "orario compatibile"
-                    : "orario non condiviso, deciderà con l'invito"}
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2 text-[15px] text-[#44403C]">
-              {proposal.activityDraft.availabilitySummaryIt}
-            </p>
-          </div>
-          {proposal.activityDraft.accessibilityTags.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {proposal.activityDraft.accessibilityTags.map((tag) => (
-                <Badge key={tag} tone="sky">
-                  {getAccessibilityLabel(tag)}
-                </Badge>
-              ))}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Grounded Italian explanation */}
-      <div className="rounded-2xl border border-[#CFE8D7] bg-[#F2FBF5] p-4">
-        <p className="text-[17px] font-extrabold text-[#14532D]">
-          Perché questa proposta
+      <div className="space-y-1 text-[17px] text-[#292524]">
+        <p className="flex items-center gap-2">
+          <Calendar className="h-5 w-5 shrink-0 text-[#1B5E4A]" aria-hidden="true" />
+          <span>
+            {dateTile.weekday} {dateTile.dayMonth} · {timeRange}
+          </span>
         </p>
-        <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[17px] text-[#1A1A1A]">
-          {proposal.reasonsIt.map((reason, idx) => (
-            <li key={idx}>{reason}</li>
-          ))}
-        </ul>
+        <p className="flex items-start gap-2">
+          <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-[#C8470B]" aria-hidden="true" />
+          <span>{venueText}</span>
+        </p>
       </div>
 
-      {/* Explicit Confirmation CTA */}
+      {!isEvent && proposal.activityDraft.suggestedParticipants.length > 0 ? (
+        <p className="text-[16px] text-[#44403C]">
+          Invito da confermare per:{" "}
+          {proposal.activityDraft.suggestedParticipants
+            .map((p) => p.displayName)
+            .join(", ")}
+        </p>
+      ) : null}
+
+      {shortReason ? (
+        <p className="text-[17px] leading-relaxed text-[#292524]">
+          {shortReason}
+        </p>
+      ) : null}
+
       <div className="pt-1">
         {confirmed ? (
-          <div className="rounded-2xl border border-[#86EFAC] bg-[#F0FDF4] p-3.5 text-center text-[18px] font-bold text-[#14532D]">
-            Azione confermata con successo!
-          </div>
+          <p className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#E6F6EC] px-4 py-2 text-[17px] font-bold text-[#14532D]">
+            <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+            Confermato
+          </p>
         ) : (
-          <>
-            <p className="mb-2.5 text-[15px] font-medium text-[#44403C]">
-              Nessun evento o invito viene creato finché non premi il pulsante qui sotto.
-            </p>
-            <Button
-              variant="primary"
-              size="lg"
-              fullWidth
-              disabled={busy}
-              onClick={() => onRequestConfirm(proposal)}
-            >
-              {proposal.requiresConfirmationAction === "join_event" ? (
-                <>
-                  <CheckCircle2 className="h-5 w-5" />
-                  Conferma partecipazione
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-5 w-5" />
-                  Conferma e invia inviti
-                </>
-              )}
-            </Button>
-          </>
+          <Button
+            variant="primary"
+            fullWidth
+            disabled={busy}
+            onClick={() => onRequestConfirm(proposal)}
+          >
+            {proposal.requiresConfirmationAction === "join_event"
+              ? "Conferma partecipazione"
+              : "Conferma e invia inviti"}
+          </Button>
         )}
       </div>
-    </Card>
+    </div>
   );
 }

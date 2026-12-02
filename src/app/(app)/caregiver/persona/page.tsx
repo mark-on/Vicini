@@ -30,6 +30,7 @@ import {
   formatNumberIt,
   getInitials,
   getInterestLabel,
+  getNeighborhoodLabel,
   NOVELTY_LABELS_IT,
   PACE_LABELS_IT,
 } from "@/lib/format";
@@ -37,14 +38,14 @@ import {
 export default function CaregiverPersonaPage() {
   const { state, reload, openSyntheticPreview } = useCaregiverSummary("usr_maria");
 
-  const unreadCount =
+  const updatesCount =
     state.status === "available" &&
-    state.summary.notifications.status === "available"
-      ? state.summary.notifications.data.filter((n) => !n.read).length
+    state.summary.sections.upcoming_activities.status === "available"
+      ? state.summary.sections.upcoming_activities.data.totalCount
       : 0;
 
   return (
-    <CaregiverShell unreadCount={unreadCount}>
+    <CaregiverShell unreadCount={updatesCount}>
       <div className="space-y-5">
         <header className="space-y-1.5">
           {state.status === "available" && state.isSyntheticPreview ? (
@@ -72,24 +73,42 @@ export default function CaregiverPersonaPage() {
           <ErrorBanner message={state.message} onRetry={() => void reload()} />
         ) : (
           <>
-            <Card tone="white" className="flex items-center gap-4">
-              <div
-                aria-hidden="true"
-                className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-4 border-[#DDF5D5] bg-[#1B5E4A] text-[26px] font-extrabold text-white"
-              >
-                {getInitials(state.summary.seniorDisplayName)}
-              </div>
-              <div className="min-w-0 flex-1 space-y-1">
-                <h2 className="text-[24px] font-extrabold text-[#0F172A]">
-                  {state.summary.seniorDisplayName}
-                </h2>
-                <p className="text-[17px] text-[#44403C]">
-                  Fascia d&apos;età: {state.summary.seniorAgeRange} anni
-                </p>
-              </div>
-            </Card>
+            {/* Scope 1: senior_summary */}
+            <ProtectedSectionView
+              label="Riepilogo profilo"
+              section={state.summary.sections.senior_summary}
+              renderAvailable={(senior) => (
+                <Card tone="white" className="space-y-3">
+                  <div className="flex items-center gap-4">
+                    <div
+                      aria-hidden="true"
+                      className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-4 border-[#DDF5D5] bg-[#1B5E4A] text-[26px] font-extrabold text-white"
+                    >
+                      {getInitials(senior.displayName)}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h2 className="text-[24px] font-extrabold text-[#0F172A]">
+                        {senior.displayName}
+                      </h2>
+                      <p className="text-[17px] text-[#44403C]">
+                        {senior.ageRange} anni ·{" "}
+                        {getNeighborhoodLabel(senior.neighborhood)}
+                      </p>
+                    </div>
+                  </div>
+                  {senior.bioIt ? (
+                    <p className="text-[17px] text-[#292524]">{senior.bioIt}</p>
+                  ) : null}
+                  <p className="text-[16px] font-semibold text-[#1E3A8A]">
+                    {senior.requiresStepFreeAccess
+                      ? "Preferisce luoghi senza barriere architettoniche"
+                      : "Nessun vincolo di barriere indicato"}
+                  </p>
+                </Card>
+              )}
+            />
 
-            {/* Interessi e Preferenze sociali */}
+            {/* Scope 5: interests */}
             <Card tone="white" className="space-y-4">
               <h2 className="flex items-center gap-2 text-[21px] font-extrabold text-[#0F172A]">
                 <Sprout className="h-6 w-6 text-[#15803D]" aria-hidden="true" />
@@ -97,12 +116,12 @@ export default function CaregiverPersonaPage() {
               </h2>
 
               <ProtectedSectionView
-                label="Interessi e preferenze sociali"
-                section={state.summary.interestsAndPreferences}
+                label="Interessi e preferenze"
+                section={state.summary.sections.interests}
                 renderAvailable={(prefs) => (
                   <div className="space-y-4">
                     <div className="flex flex-wrap gap-2">
-                      {prefs.interests.map((tag) => {
+                      {prefs.explicitInterests.map((tag) => {
                         const theme = CATEGORY_THEMES[tag];
                         return (
                           <span
@@ -131,77 +150,90 @@ export default function CaregiverPersonaPage() {
                         />
                         {NOVELTY_LABELS_IT[prefs.noveltyPreference]}
                       </li>
-                      <li className="flex items-center gap-2">
-                        <Check
-                          className="h-5 w-5 text-[#15803D]"
-                          aria-hidden="true"
-                        />
-                        {prefs.requiresStepFreeAccess
-                          ? "Preferisce luoghi senza barriere architettoniche"
-                          : "Nessun vincolo di barriere indicato"}
-                      </li>
                     </ul>
                   </div>
                 )}
               />
             </Card>
 
-            {/* Indicatore di attività sociale registrata (28 giorni, NO 0-100 score) */}
+            {/* Scopes 2, 6, 7, 8 */}
             <Card tone="white" className="space-y-4">
               <h2 className="flex items-center gap-2 text-[21px] font-extrabold text-[#0F172A]">
                 <Users className="h-6 w-6 text-[#1D4ED8]" aria-hidden="true" />
-                Attività sociale registrata
+                Attività sociale registrata e indicatori
               </h2>
 
               <ProtectedSectionView
-                label="Indicatore di attività sociale registrata"
-                section={state.summary.recordedSocialActivity}
-                renderAvailable={(indicator) => (
-                  <RecordedSocialActivityCard indicator={indicator} />
-                )}
-              />
-
-              <ProtectedSectionView
-                label="Passi giornalieri (fonte sintetica)"
-                section={state.summary.syntheticSteps}
-                renderAvailable={(steps) => (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F8D7A0] bg-[#FFF4E0] p-4">
-                    <div className="flex items-center gap-3">
-                      <Footprints
-                        className="h-7 w-7 text-[#C2410C]"
-                        aria-hidden="true"
-                      />
-                      <div>
-                        <p className="text-[18px] font-extrabold text-[#0F172A]">
-                          Passi giornalieri
-                        </p>
-                        <DemoLabel text={steps.sourceLabelIt} />
-                      </div>
-                    </div>
-                    <span className="rounded-2xl bg-[#DDF5D5] px-4 py-2 text-[22px] font-extrabold text-[#14532D]">
-                      {formatNumberIt(steps.dailySteps)}
+                label="Numero di conoscenze"
+                section={state.summary.sections.connections_count}
+                renderAvailable={(conn) => (
+                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#B5D6FA] bg-[#E6F2FE] p-4">
+                    <span className="text-[18px] font-extrabold text-[#1E3A8A]">
+                      Conoscenze attive su Vicini
+                    </span>
+                    <span className="rounded-2xl bg-white px-4 py-1.5 text-[22px] font-extrabold text-[#0F172A]">
+                      {conn.acceptedConnectionsCount}
                     </span>
                   </div>
                 )}
               />
 
               <ProtectedSectionView
-                label="Zona indicativa (fonte sintetica)"
-                section={state.summary.syntheticLocation}
+                label="Indicatore attività sociale registrata"
+                section={state.summary.sections.recorded_activity_index}
+                renderAvailable={(indicator) => (
+                  <RecordedSocialActivityCard indicator={indicator} />
+                )}
+              />
+
+              <ProtectedSectionView
+                label="Passi giornalieri (dato sintetico demo)"
+                section={state.summary.sections.synthetic_steps}
+                renderAvailable={(steps) => (
+                  <div className="space-y-2 rounded-2xl border border-[#F8D7A0] bg-[#FFF4E0] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <Footprints
+                          className="h-7 w-7 text-[#C2410C]"
+                          aria-hidden="true"
+                        />
+                        <div>
+                          <p className="text-[18px] font-extrabold text-[#0F172A]">
+                            Passi giornalieri (media 7 gg:{" "}
+                            {formatNumberIt(steps.trailing7DayAverageSteps)})
+                          </p>
+                          <DemoLabel text={steps.sourceMeta.labelIt} />
+                        </div>
+                      </div>
+                      <span className="rounded-2xl bg-[#DDF5D5] px-4 py-2 text-[22px] font-extrabold text-[#14532D]">
+                        {formatNumberIt(steps.todaySteps)}
+                      </span>
+                    </div>
+                    <p className="text-[14px] text-[#78350F]">
+                      {steps.sourceMeta.disclaimerIt}
+                    </p>
+                  </div>
+                )}
+              />
+
+              <ProtectedSectionView
+                label="Zona approssimativa (dato sintetico demo)"
+                section={state.summary.sections.synthetic_location}
                 renderAvailable={(loc) => (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#B5D6FA] bg-[#E6F2FE] p-4">
-                    <div className="flex items-center gap-3">
+                  <div className="space-y-1.5 rounded-2xl border border-[#B5D6FA] bg-[#E6F2FE] p-4">
+                    <div className="flex flex-wrap items-center gap-2">
                       <MapPin
                         className="h-6 w-6 text-[#1D4ED8]"
                         aria-hidden="true"
                       />
-                      <div>
-                        <p className="text-[18px] font-extrabold text-[#0F172A]">
-                          {loc.approximateAreaLabelIt}
-                        </p>
-                        <DemoLabel text={loc.sourceLabelIt} />
-                      </div>
+                      <p className="text-[18px] font-extrabold text-[#0F172A]">
+                        {loc.approximateAreaLabelIt}
+                      </p>
                     </div>
+                    <DemoLabel text={loc.sourceMeta.labelIt} />
+                    <p className="text-[14px] text-[#1E3A8A]">
+                      {loc.sourceMeta.disclaimerIt}
+                    </p>
                   </div>
                 )}
               />

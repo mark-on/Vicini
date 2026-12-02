@@ -1,46 +1,32 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  Calendar,
-  Compass,
-  Keyboard,
   Mic,
   MicOff,
-  RefreshCw,
   RotateCcw,
   Send,
-  Sparkles,
   Square,
-  User,
   Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import type {
-  FallbackReasonCode,
   HydratedProposalDTO,
   NoveltyPreference,
+  ObjectiveType,
   OrganizationPlanDTO,
   PreferredDayGroup,
+  SocialDiscoveryGoal,
 } from "@/contracts";
 import { VicMascot } from "@/components/ui/ViciniBrand";
 import {
-  Badge,
-  Button,
-  Card,
   ConfirmDialog,
-  DemoLabel,
   ErrorBanner,
-  LoadingCard,
 } from "@/components/ui/Primitives";
 import { ProposalCard } from "./ProposalCard";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
-import {
-  routeVicMessage,
-  type VicSupportedObjectiveType,
-} from "@/lib/vic-intent";
+import { routeVicMessage } from "@/lib/vic-intent";
 import { useApp, type VicChatMessage } from "@/components/layout/AppContext";
 
 interface BrowserSpeechRecognitionEvent {
@@ -66,63 +52,38 @@ interface BrowserSpeechRecognition {
 
 type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 
-const QUICK_IDEAS: { label: string; promptText: string }[] = [
+const EMPTY_STARTERS: { label: string; promptText: string }[] = [
   {
-    label: "Trova attività vicine a me",
-    promptText: "Trova attività vicine a me",
+    label: "Trova un'attività per me.",
+    promptText: "Trova un'attività per me.",
   },
   {
-    label: "Fai nuove conoscenze",
-    promptText: "Fai nuove conoscenze",
+    label: "Vorrei fare nuove conoscenze.",
+    promptText: "Vorrei fare nuove conoscenze.",
   },
   {
-    label: "Organizza con i miei vicini",
-    promptText: "Organizza con i miei vicini",
-  },
-  {
-    label: "Mantieni i contatti",
-    promptText: "Mantieni i contatti",
+    label: "Organizza qualcosa con i miei amici.",
+    promptText: "Organizza qualcosa con i miei amici.",
   },
 ];
 
-const FOLLOWUP_CHIPS: { label: string; promptText: string }[] = [
-  {
-    label: "Mostrami un'altra attività",
-    promptText: "Mostrami un'altra attività",
-  },
-  {
-    label: "Qualcosa di più tranquillo",
-    promptText: "Vorrei qualcosa di più tranquillo",
-  },
-  {
-    label: "Nel fine settimana",
-    promptText: "Nel fine settimana",
-  },
-  {
-    label: "Ripeti",
-    promptText: "Ripeti quello che hai detto",
-  },
-];
+let vicMsgSeq = 0;
+function nextVicMessageId(prefix: string): string {
+  vicMsgSeq += 1;
+  return `${prefix}_${Date.now()}_${vicMsgSeq}`;
+}
 
-const FALLBACK_EXPLANATION_IT: Record<FallbackReasonCode, string> = {
-  PROVIDER_UNCONFIGURED:
-    "Modalità guidata locale attiva: le proposte sono selezionate in modo trasparente dal motore locale di Vicini.",
-  PROVIDER_TIMEOUT:
-    "Il servizio AI ha impiegato troppo tempo: abbiamo preparato subito proposte sicure in modalità guidata locale.",
-  PROVIDER_ERROR:
-    "Servizio AI temporaneamente non disponibile: abbiamo usato la modalità guidata locale.",
-  VALIDATION_REJECTED:
-    "Per la tua sicurezza abbiamo applicato la modalità guidata locale verificata.",
-};
+function getCurrentTimeMs(): number {
+  return Date.now();
+}
 
-function buildAssistantPlanText(plan: OrganizationPlanDTO): string {
-  const proposalCount = plan.proposals.filter(
-    (p) => p.proposalType !== "discoverable_person",
-  ).length;
-  if (proposalCount === 0) {
-    return `${plan.overallStrategyIt} Non ci sono proposte compatibili al momento: puoi esplorare Scopri o creare un evento in Eventi.`;
+function buildPlanAssistantText(plan: OrganizationPlanDTO): string {
+  if (plan.proposals.length === 0) {
+    return `${plan.overallStrategyIt} Se vuoi, puoi dare un'occhiata anche nella sezione Scopri o Eventi.`;
   }
-  return `${plan.overallStrategyIt} Ho preparato ${proposalCount === 1 ? "una proposta" : `${proposalCount} proposte`} qui sotto: puoi leggerle con calma e confermare solo se desideri.`;
+  return `${plan.overallStrategyIt} Qui sotto trovi ${
+    plan.proposals.length === 1 ? "la proposta" : `${plan.proposals.length} proposte`
+  }: dimmi pure se vuoi confermarne una o cercarne un'altra.`;
 }
 
 function collectShownEventIds(plan: OrganizationPlanDTO): string[] {
@@ -135,18 +96,9 @@ function collectShownEventIds(plan: OrganizationPlanDTO): string[] {
   return ids;
 }
 
-let vicSeq = 0;
-function nextMessageId(prefix: string): string {
-  vicSeq += 1;
-  return `${prefix}_${Date.now()}_${vicSeq}`;
-}
-
-function getCurrentTimeMs(): number {
-  return Date.now();
-}
-
 export function VicAssistantView() {
   const {
+    sessionUser,
     vicConversation,
     setVicConversation,
     resetVicConversation,
@@ -156,7 +108,7 @@ export function VicAssistantView() {
 
   const [inputText, setInputText] = useState("");
   const [inputSource, setInputSource] = useState<"voice" | "text">("text");
-  const [voiceDraftReady, setVoiceDraftReady] = useState(false);
+  const [voiceTranscriptPending, setVoiceTranscriptPending] = useState(false);
   const [listening, setListening] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(
     null,
@@ -165,10 +117,10 @@ export function VicAssistantView() {
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [needsRefresh, setNeedsRefresh] = useState(false);
-  const [lastSubmittedPrompt, setLastSubmittedPrompt] = useState<
-    { text: string; source: "voice" | "text" } | null
-  >(null);
+  const [lastSubmittedPrompt, setLastSubmittedPrompt] = useState<{
+    text: string;
+    source: "voice" | "text";
+  } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<{
     proposal: HydratedProposalDTO;
     stateFingerprint: string;
@@ -177,10 +129,11 @@ export function VicAssistantView() {
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
-  const textInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const inFlightRef = useRef(false);
-  const lastSubmissionRef = useRef<{ text: string; at: number } | null>(null);
+  const lastSubmitRef = useRef<{ text: string; at: number } | null>(null);
+  const prevOwnerRef = useRef<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -201,14 +154,46 @@ export function VicAssistantView() {
     };
   }, []);
 
+  // Clear local draft & pending audio when active persona changes
   useEffect(() => {
-    threadEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const currentId = sessionUser?.userId ?? null;
+    if (prevOwnerRef.current && prevOwnerRef.current !== currentId) {
+      const timer = window.setTimeout(() => {
+        recognitionRef.current?.stop();
+        setListening(false);
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+        }
+        setSpeakingMessageId(null);
+        setInputText("");
+        setInputSource("text");
+        setVoiceTranscriptPending(false);
+        setVoiceNotice(null);
+        setError(null);
+      }, 0);
+      prevOwnerRef.current = currentId;
+      return () => window.clearTimeout(timer);
+    }
+    prevOwnerRef.current = currentId;
+  }, [sessionUser?.userId]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  }, [inputText]);
+
+  useEffect(() => {
+    if (vicConversation.messages.length > 0) {
+      threadEndRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }
   }, [vicConversation.messages.length, loading]);
 
-  const hasAnyPlan = useMemo(
-    () => vicConversation.messages.some((m) => Boolean(m.plan)),
-    [vicConversation.messages],
-  );
+  const isEmpty = vicConversation.messages.length === 0;
 
   function stopSpeaking() {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -217,15 +202,10 @@ export function VicAssistantView() {
     setSpeakingMessageId(null);
   }
 
-  function speakMessage(
-    messageId: string,
-    text: string,
-    forcePlay = false,
-  ) {
-    if (!forcePlay && !vicConversation.voiceOutputEnabled) return;
+  function speakText(messageId: string, text: string) {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
 
-    // Pause microphone recognition while Vic speaks so Vic never listens to itself
+    // Pause microphone recognition while assistant speaks
     if (listening) {
       recognitionRef.current?.stop();
       setListening(false);
@@ -235,7 +215,7 @@ export function VicAssistantView() {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = "it-IT";
-      utterance.rate = 0.94;
+      utterance.rate = 0.95;
       utterance.onstart = () => setSpeakingMessageId(messageId);
       utterance.onend = () => setSpeakingMessageId(null);
       utterance.onerror = () => setSpeakingMessageId(null);
@@ -246,17 +226,25 @@ export function VicAssistantView() {
     }
   }
 
-  function appendMessages(newMsgs: VicChatMessage[]) {
+  function appendMessages(
+    newMsgs: VicChatMessage[],
+    autoSpeakReply: { id: string; text: string } | null = null,
+  ) {
     setVicConversation((prev) => ({
       ...prev,
       messages: [...prev.messages, ...newMsgs],
     }));
+    if (autoSpeakReply) {
+      speakText(autoSpeakReply.id, autoSpeakReply.text);
+    }
   }
 
   async function executePlannerTurn(
-    userMsg: VicChatMessage | null,
+    userMsg: VicChatMessage,
+    voiceOriginated: boolean,
     params: {
-      objectiveType: VicSupportedObjectiveType;
+      objectiveType: ObjectiveType;
+      socialGoal?: SocialDiscoveryGoal;
       noveltyOverride?: NoveltyPreference;
       preferredDayGroup?: PreferredDayGroup;
       strictTimeConstraint?: boolean;
@@ -267,16 +255,14 @@ export function VicAssistantView() {
     inFlightRef.current = true;
     setLoading(true);
     setError(null);
-    setNeedsRefresh(false);
 
-    if (userMsg) {
-      appendMessages([userMsg]);
-    }
+    appendMessages([userMsg]);
 
     try {
       const res = await viciniApi.organize({
         objective: {
           objectiveType: params.objectiveType,
+          ...(params.socialGoal ? { socialGoal: params.socialGoal } : {}),
           ...(params.noveltyOverride
             ? { noveltyOverride: params.noveltyOverride }
             : {}),
@@ -289,18 +275,19 @@ export function VicAssistantView() {
           : {}),
       });
 
-      const assistantText = buildAssistantPlanText(res.data);
-      const assistantId = nextMessageId("vic_asst");
-      const newShownIds = collectShownEventIds(res.data);
+      const assistantText = buildPlanAssistantText(res.data);
+      const assistantId = nextVicMessageId("vic_asst");
+      const shownIds = collectShownEventIds(res.data);
 
       setVicConversation((prev) => ({
         ...prev,
         activeObjective: params.objectiveType,
+        activeSocialGoal: params.socialGoal,
         activeNovelty: params.noveltyOverride,
         activePreferredDayGroup: params.preferredDayGroup ?? "any",
         activeStrictTimeConstraint: params.strictTimeConstraint ?? false,
         excludedEventIds: Array.from(
-          new Set([...(params.excludeIds ?? prev.excludedEventIds), ...newShownIds]),
+          new Set([...(params.excludeIds ?? prev.excludedEventIds), ...shownIds]),
         ).slice(0, 20),
         messages: [
           ...prev.messages,
@@ -316,18 +303,14 @@ export function VicAssistantView() {
         ],
       }));
 
-      speakMessage(assistantId, assistantText);
-    } catch (err) {
-      if (
-        err instanceof ViciniApiError &&
-        (err.code === "PROPOSAL_EXPIRED" || err.code === "PROPOSAL_STALE")
-      ) {
-        setNeedsRefresh(true);
+      if (voiceOriginated) {
+        speakText(assistantId, assistantText);
       }
+    } catch (err) {
       const msg =
         err instanceof ViciniApiError
           ? err.message
-          : "Vic non riesce a preparare una proposta in questo momento. Riprova.";
+          : "Non riesco a preparare una proposta in questo momento. Riprova.";
       setError(msg);
     } finally {
       inFlightRef.current = false;
@@ -335,146 +318,169 @@ export function VicAssistantView() {
     }
   }
 
-  async function handleUserUtterance(
+  async function handleSubmitUtterance(
     rawText: string,
     source: "voice" | "text",
   ) {
     const trimmed = rawText.trim();
     if (!trimmed || inFlightRef.current) return;
 
-    // Prevent accidental duplicate rapid double-tap of the exact same utterance
+    // Prevent rapid duplicate submissions
     const now = getCurrentTimeMs();
     if (
-      lastSubmissionRef.current &&
-      lastSubmissionRef.current.text === trimmed &&
-      now - lastSubmissionRef.current.at < 800
+      lastSubmitRef.current &&
+      lastSubmitRef.current.text === trimmed &&
+      now - lastSubmitRef.current.at < 800
     ) {
       return;
     }
-    lastSubmissionRef.current = { text: trimmed, at: now };
+    lastSubmitRef.current = { text: trimmed, at: now };
 
+    const voiceOriginated = source === "voice";
     setLastSubmittedPrompt({ text: trimmed, source });
     setInputText("");
     setInputSource("text");
-    setVoiceDraftReady(false);
+    setVoiceTranscriptPending(false);
     setVoiceNotice(null);
     setError(null);
-    setNeedsRefresh(false);
 
-    const userMessage: VicChatMessage = {
-      id: nextMessageId("vic_usr"),
+    const userMsg: VicChatMessage = {
+      id: nextVicMessageId("vic_usr"),
       role: "user",
       inputSource: source,
       textIt: trimmed,
     };
 
-    const routed = routeVicMessage(trimmed, hasAnyPlan);
+    const hasActivePlan = vicConversation.messages.some((m) => Boolean(m.plan));
+    const routed = routeVicMessage(trimmed, hasActivePlan);
 
-    if (routed.kind === "repeat_last") {
-      const lastAssistant = [...vicConversation.messages]
+    if (routed.intentKind === "out_of_domain") {
+      const replyId = nextVicMessageId("vic_asst");
+      appendMessages(
+        [
+          userMsg,
+          {
+            id: replyId,
+            role: "assistant",
+            textIt: routed.replyIt,
+          },
+        ],
+        voiceOriginated ? { id: replyId, text: routed.replyIt } : null,
+      );
+      return;
+    }
+
+    if (routed.intentKind === "app_help") {
+      const replyId = nextVicMessageId("vic_asst");
+      appendMessages(
+        [
+          userMsg,
+          {
+            id: replyId,
+            role: "assistant",
+            textIt: routed.replyIt,
+            showScopriLink: true,
+            showEventsLink: true,
+            showProfiloLink: true,
+          },
+        ],
+        voiceOriginated ? { id: replyId, text: routed.replyIt } : null,
+      );
+      return;
+    }
+
+    if (routed.intentKind === "clarification_needed") {
+      const replyId = nextVicMessageId("vic_asst");
+      appendMessages(
+        [
+          userMsg,
+          {
+            id: replyId,
+            role: "assistant",
+            textIt: routed.replyIt,
+          },
+        ],
+        voiceOriginated ? { id: replyId, text: routed.replyIt } : null,
+      );
+      return;
+    }
+
+    if (routed.intentKind === "explain_proposals") {
+      const lastPlanMsg = [...vicConversation.messages]
         .reverse()
-        .find((m) => m.role === "assistant");
-      const textToRepeat = lastAssistant
-        ? lastAssistant.textIt
-        : "Ciao! Sono Vic: dimmi pure se vuoi cercare un evento vicino a te, fare nuove conoscenze o organizzare qualcosa con i tuoi vicini.";
-      const replyId = nextMessageId("vic_asst");
-      appendMessages([
-        userMessage,
-        {
-          id: replyId,
-          role: "assistant",
-          textIt: textToRepeat,
-        },
-      ]);
-      speakMessage(replyId, textToRepeat, true);
+        .find((m) => m.plan && m.plan.proposals.length > 0);
+      const replyText = lastPlanMsg?.plan
+        ? lastPlanMsg.plan.proposals
+            .map((p) => {
+              const title =
+                p.proposalType === "existing_event"
+                  ? p.event.title
+                  : p.activityDraft.title;
+              return `${title}: ${p.reasonsIt.join(" ")}`;
+            })
+            .join(" ")
+        : "Chiedimi pure di trovare un evento o organizzare un incontro: ti mostrerò subito i motivi di ogni proposta.";
+      const replyId = nextVicMessageId("vic_asst");
+      appendMessages(
+        [
+          userMsg,
+          {
+            id: replyId,
+            role: "assistant",
+            textIt: replyText,
+          },
+        ],
+        voiceOriginated ? { id: replyId, text: replyText } : null,
+      );
       return;
     }
 
-    if (routed.kind === "out_of_domain") {
-      const replyId = nextMessageId("vic_asst");
-      appendMessages([
-        userMessage,
-        {
-          id: replyId,
-          role: "assistant",
-          textIt: routed.replyIt,
-          quickReplies: QUICK_IDEAS.slice(0, 3),
-        },
-      ]);
-      speakMessage(replyId, routed.replyIt);
-      return;
-    }
-
-    if (routed.kind === "app_help") {
-      const replyId = nextMessageId("vic_asst");
-      appendMessages([
-        userMessage,
-        {
-          id: replyId,
-          role: "assistant",
-          textIt: routed.replyIt,
-          showScopriLink: true,
-          showEventsLink: true,
-          showProfiloLink: true,
-        },
-      ]);
-      speakMessage(replyId, routed.replyIt);
-      return;
-    }
-
-    if (routed.kind === "unsupported_refinement") {
-      const replyId = nextMessageId("vic_asst");
-      appendMessages([
-        userMessage,
-        {
-          id: replyId,
-          role: "assistant",
-          textIt: routed.replyIt,
-          showProfiloLink: routed.reasonCode === "time_of_day",
-          showScopriLink: true,
-          quickReplies: [
-            { label: "Nel fine settimana", promptText: "Nel fine settimana" },
-            { label: "Nei giorni feriali", promptText: "Nei giorni feriali" },
+    if (routed.intentKind === "refine_previous") {
+      if (routed.repeatLast) {
+        const lastAssistant = [...vicConversation.messages]
+          .reverse()
+          .find((m) => m.role === "assistant");
+        const repeatText =
+          lastAssistant?.textIt ??
+          "Ciao! Come posso aiutarti oggi? Puoi chiedermi di trovare un evento, fare nuove conoscenze o organizzare qualcosa con i tuoi amici.";
+        const replyId = nextVicMessageId("vic_asst");
+        appendMessages(
+          [
+            userMsg,
             {
-              label: "Mostrami un'altra attività",
-              promptText: "Mostrami un'altra attività",
+              id: replyId,
+              role: "assistant",
+              textIt: repeatText,
             },
           ],
-        },
-      ]);
-      speakMessage(replyId, routed.replyIt);
-      return;
-    }
+          { id: replyId, text: repeatText },
+        );
+        return;
+      }
 
-    if (routed.kind === "clarification_needed") {
-      const replyId = nextMessageId("vic_asst");
-      appendMessages([
-        userMessage,
-        {
-          id: replyId,
-          role: "assistant",
-          textIt: routed.replyIt,
-          quickReplies: QUICK_IDEAS.slice(0, 3),
-        },
-      ]);
-      speakMessage(replyId, routed.replyIt);
-      return;
-    }
-
-    if (routed.kind === "followup_refinement") {
-      if (routed.refinement === "another_activity" && !vicConversation.activeObjective) {
-        // Explicit "Mostrami un'altra attività" without prior turn starts activity discovery
-        await executePlannerTurn(userMessage, {
-          objectiveType: "discover_activities",
-          preferredDayGroup: "any",
-          strictTimeConstraint: false,
-          excludeIds: [],
-        });
+      if (routed.unsupportedReplyIt) {
+        const replyId = nextVicMessageId("vic_asst");
+        appendMessages(
+          [
+            userMsg,
+            {
+              id: replyId,
+              role: "assistant",
+              textIt: routed.unsupportedReplyIt,
+              showProfiloLink: routed.unsupportedReason === "time_of_day",
+              showScopriLink: true,
+            },
+          ],
+          voiceOriginated
+            ? { id: replyId, text: routed.unsupportedReplyIt }
+            : null,
+        );
         return;
       }
 
       const targetObjective =
         vicConversation.activeObjective ?? "discover_activities";
+      let nextSocialGoal = vicConversation.activeSocialGoal;
       let nextNovelty = vicConversation.activeNovelty;
       let nextDayGroup = vicConversation.activePreferredDayGroup;
       let nextStrictTime = vicConversation.activeStrictTimeConstraint;
@@ -498,10 +504,17 @@ export function VicAssistantView() {
         nextDayGroup = "any";
         nextStrictTime = false;
         nextExcludes = [];
+      } else if (
+        routed.refinement === "another_activity" &&
+        !vicConversation.activeObjective
+      ) {
+        nextSocialGoal = "balanced_activities";
+        nextExcludes = [];
       }
 
-      await executePlannerTurn(userMessage, {
+      await executePlannerTurn(userMsg, voiceOriginated, {
         objectiveType: targetObjective,
+        socialGoal: nextSocialGoal,
         noveltyOverride: nextNovelty,
         preferredDayGroup: nextDayGroup,
         strictTimeConstraint: nextStrictTime,
@@ -510,9 +523,10 @@ export function VicAssistantView() {
       return;
     }
 
-    // Direct planner objective
-    await executePlannerTurn(userMessage, {
+    // `organize_request`
+    await executePlannerTurn(userMsg, voiceOriginated, {
       objectiveType: routed.objectiveType,
+      socialGoal: routed.socialGoal,
       noveltyOverride: routed.noveltyOverride,
       preferredDayGroup: routed.preferredDayGroup ?? "any",
       strictTimeConstraint: routed.strictTimeConstraint ?? false,
@@ -520,7 +534,7 @@ export function VicAssistantView() {
     });
   }
 
-  function handleVoiceClick() {
+  function handleMicClick() {
     setVoiceNotice(null);
 
     if (listening) {
@@ -529,7 +543,7 @@ export function VicAssistantView() {
       return;
     }
 
-    // Stop Vic's voice before opening microphone recognition
+    // Pause assistant speech before starting microphone recognition
     stopSpeaking();
 
     if (typeof window === "undefined") return;
@@ -541,9 +555,9 @@ export function VicAssistantView() {
 
     if (!Ctor) {
       setVoiceNotice(
-        "La dettatura vocale non è disponibile in questo browser. Puoi scrivere qui sotto o toccare una proposta rapida.",
+        "La dettatura vocale non è disponibile in questo browser. Puoi scrivere il tuo messaggio qui sotto.",
       );
-      window.setTimeout(() => textInputRef.current?.focus(), 60);
+      window.setTimeout(() => textareaRef.current?.focus(), 40);
       return;
     }
 
@@ -557,18 +571,17 @@ export function VicAssistantView() {
         const transcript = event.results[0]?.[0]?.transcript?.trim() ?? "";
         setListening(false);
         if (transcript) {
-          // Place transcription in editable input so user can inspect or correct before sending
           setInputText(transcript);
           setInputSource("voice");
-          setVoiceDraftReady(true);
-          window.setTimeout(() => textInputRef.current?.focus(), 40);
+          setVoiceTranscriptPending(true);
+          window.setTimeout(() => textareaRef.current?.focus(), 40);
         }
       };
 
       recognition.onerror = () => {
         setListening(false);
         setVoiceNotice(
-          "Non sono riuscito ad ascoltare bene. Riprova a premere Parla oppure scrivi qui sotto.",
+          "Non sono riuscito a sentire bene. Riprova oppure scrivi qui sotto.",
         );
       };
 
@@ -582,23 +595,22 @@ export function VicAssistantView() {
     } catch {
       setListening(false);
       setVoiceNotice(
-        "Microfono non disponibile al momento. Usa il campo di testo qui sotto.",
+        "Microfono non disponibile al momento. Puoi scrivere qui sotto.",
       );
-      window.setTimeout(() => textInputRef.current?.focus(), 60);
+      window.setTimeout(() => textareaRef.current?.focus(), 40);
     }
   }
 
-  function handleFormSubmit(e: React.FormEvent) {
+  function handleComposerSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!inputText.trim() || loading) return;
-    void handleUserUtterance(inputText, inputSource);
+    void handleSubmitUtterance(inputText, inputSource);
   }
 
   async function handleConfirmProposal() {
     if (!pendingConfirm || confirmBusy) return;
     setConfirmBusy(true);
     setError(null);
-    setNeedsRefresh(false);
 
     try {
       let outcomeText = "Proposta confermata con successo!";
@@ -611,20 +623,17 @@ export function VicAssistantView() {
         );
         if (res.data.action === "join_event") {
           outcomeText = res.data.idempotentReplay
-            ? "La tua partecipazione era già confermata nella sezione Eventi."
-            : "Partecipazione confermata! Ho aggiunto questo appuntamento nella tua sezione Eventi.";
-        } else if (res.data.action === "request_connection") {
-          outcomeText =
-            "Richiesta di conoscenza inviata! Puoi controllarla nel tuo Profilo.";
-        } else if (res.data.action === "create_and_invite_event") {
-          outcomeText = `Ho creato l'evento "${res.data.createdEvent.event.title}" e inviato ${res.data.invitations.length} inviti ai tuoi vicini (ogni persona deciderà liberamente).`;
+            ? "La tua partecipazione era già confermata in Eventi."
+            : "Partecipazione confermata! Trovi questo appuntamento nella sezione Eventi.";
+        } else {
+          outcomeText = `Ho creato l'evento "${res.data.createdEvent.event.title}" e inviato ${res.data.invitations.length} inviti ai tuoi amici.`;
         }
       } else {
         outcomeText =
           "Conferma registrata nella modalità preview locale (NEXT_PUBLIC_USE_MOCKS=true).";
       }
 
-      const outcomeId = nextMessageId("vic_confirm");
+      const outcomeId = nextVicMessageId("vic_confirm");
       setVicConversation((prev) => ({
         ...prev,
         confirmedIds: {
@@ -643,15 +652,8 @@ export function VicAssistantView() {
       }));
 
       showToast(outcomeText, "success");
-      speakMessage(outcomeId, outcomeText);
       await refreshCounts();
     } catch (err) {
-      if (
-        err instanceof ViciniApiError &&
-        (err.code === "PROPOSAL_EXPIRED" || err.code === "PROPOSAL_STALE")
-      ) {
-        setNeedsRefresh(true);
-      }
       const msg =
         err instanceof ViciniApiError
           ? err.message
@@ -665,226 +667,110 @@ export function VicAssistantView() {
   }
 
   return (
-    <div className="space-y-4">
-      {/* Compact Friendly Header */}
-      <Card tone="white" className="space-y-3 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="shrink-0 rounded-full bg-[#FFF3E3] p-1.5">
-              <VicMascot size="sm" withBadge={false} />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-[24px] font-extrabold leading-tight text-[#0F172A]">
-                Parla con Vic
-              </h1>
-              <p className="text-[15px] text-[#44403C]">
-                Chiedi a voce o scrivi: prepariamo tutto insieme.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const next = !vicConversation.voiceOutputEnabled;
-                if (!next) stopSpeaking();
-                setVicConversation((prev) => ({
-                  ...prev,
-                  voiceOutputEnabled: next,
-                }));
-              }}
-              aria-pressed={vicConversation.voiceOutputEnabled}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DFDBD0] bg-[#FAF9F6] px-3 py-1.5 text-[14px] font-bold text-[#292524] hover:bg-[#EFECE4] cursor-pointer"
-            >
-              {vicConversation.voiceOutputEnabled ? (
-                <>
-                  <Volume2 className="h-4 w-4 text-[#1B5E4A]" />
-                  Voce attiva
-                </>
-              ) : (
-                <>
-                  <VolumeX className="h-4 w-4 text-[#57534E]" />
-                  Voce spenta
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                stopSpeaking();
-                resetVicConversation();
-                setError(null);
-                setNeedsRefresh(false);
-              }}
-              aria-label="Inizia una nuova conversazione"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DFDBD0] bg-white px-3 py-1.5 text-[14px] font-bold text-[#1B5E4A] hover:bg-[#E6F6EC] cursor-pointer"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              Nuova
-            </button>
-          </div>
+    <div className="flex min-h-[calc(100dvh-15rem)] flex-col justify-between gap-4">
+      {/* Minimal Header: Vic's name + small mascot + new conversation */}
+      <div className="flex items-center justify-between gap-2 border-b border-[#E8E4DA] pb-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <VicMascot size="sm" withBadge={false} />
+          <h1 className="text-[22px] font-extrabold text-[#0F172A]">Vic</h1>
         </div>
 
-        {/* Speaking / Listening live indicators */}
-        {listening ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex items-center justify-between gap-2 rounded-2xl border border-[#FDBA74] bg-[#FFF7ED] px-4 py-2.5 text-[16px] font-bold text-[#9A3412]"
-          >
-            <span className="flex items-center gap-2">
-              <Mic className="h-5 w-5 animate-pulse" aria-hidden="true" />
-              Sto ascoltando... parla pure con calma
-            </span>
-            <button
-              type="button"
-              onClick={handleVoiceClick}
-              className="rounded-xl bg-white px-3 py-1 text-[14px] font-extrabold text-[#9A3412] border border-[#FDBA74] cursor-pointer"
-            >
-              Ferma
-            </button>
-          </div>
-        ) : null}
+        <button
+          type="button"
+          onClick={() => {
+            recognitionRef.current?.stop();
+            setListening(false);
+            setSpeakingMessageId(null);
+            setInputText("");
+            setInputSource("text");
+            setVoiceTranscriptPending(false);
+            setVoiceNotice(null);
+            setError(null);
+            resetVicConversation();
+          }}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DFDBD0] bg-white px-3.5 py-2 text-[15px] font-bold text-[#0F172A] hover:bg-[#F3F1EA] cursor-pointer"
+        >
+          <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Nuova chat</span>
+        </button>
+      </div>
 
-        {speakingMessageId ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex items-center justify-between gap-2 rounded-2xl border border-[#86EFAC] bg-[#F0FDF4] px-4 py-2.5 text-[16px] font-bold text-[#14532D]"
-          >
-            <span className="flex items-center gap-2">
-              <Volume2 className="h-5 w-5 animate-pulse" aria-hidden="true" />
-              Vic sta parlando (microfono in pausa)...
-            </span>
-            <button
-              type="button"
-              onClick={stopSpeaking}
-              className="inline-flex items-center gap-1 rounded-xl border border-[#86EFAC] bg-white px-3 py-1 text-[14px] font-extrabold text-[#14532D] cursor-pointer"
-            >
-              <Square className="h-3.5 w-3.5" aria-hidden="true" />
-              Ferma voce
-            </button>
+      {/* Body: Empty Conversation OR Chronological ChatGPT-style Thread */}
+      {isEmpty ? (
+        <div className="flex flex-1 flex-col items-center justify-center py-6 text-center">
+          <div className="rounded-full bg-[#FFF3E3] p-3">
+            <VicMascot size="lg" withBadge={false} />
           </div>
-        ) : null}
-      </Card>
 
-      {/* Chronological Conversation Thread */}
-      <section
-        aria-label="Conversazione con Vic"
-        role="log"
-        aria-live="polite"
-        className="space-y-4"
-      >
-        {vicConversation.messages.map((msg) => {
-          if (msg.role === "user") {
+          <h2 className="mt-4 text-[26px] font-extrabold leading-snug text-[#0F172A]">
+            Ciao! Come posso aiutarti oggi?
+          </h2>
+
+          <div
+            aria-label="Idee per iniziare"
+            className="mt-6 flex w-full max-w-md flex-col gap-3"
+          >
+            {EMPTY_STARTERS.map((starter) => (
+              <button
+                key={starter.promptText}
+                type="button"
+                disabled={loading}
+                onClick={() =>
+                  void handleSubmitUtterance(starter.promptText, "text")
+                }
+                className="min-h-[52px] w-full rounded-2xl border border-[#DFDBD0] bg-white px-4 py-3 text-left text-[18px] font-semibold text-[#0F172A] shadow-xs hover:border-[#1B5E4A] hover:bg-[#F2FBF5] cursor-pointer disabled:opacity-60"
+              >
+                {starter.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <section
+          aria-label="Conversazione con Vic"
+          role="log"
+          aria-live="polite"
+          className="flex-1 space-y-5 py-2"
+        >
+          {vicConversation.messages.map((msg) => {
+            if (msg.role === "user") {
+              return (
+                <div key={msg.id} className="flex justify-end">
+                  <div className="max-w-[85%] rounded-3xl rounded-br-md bg-[#E6F6EC] px-4 py-3 text-[#14532D]">
+                    <p className="text-[18px] font-semibold leading-relaxed break-words">
+                      {msg.textIt}
+                    </p>
+                  </div>
+                </div>
+              );
+            }
+
+            const isSpeakingThis = speakingMessageId === msg.id;
+
             return (
-              <div key={msg.id} className="flex justify-end">
-                <div className="max-w-[88%] rounded-3xl rounded-br-md border border-[#A7E3BC] bg-[#E6F6EC] px-4 py-3.5 text-[#14532D] shadow-sm">
-                  <div className="mb-1 flex items-center justify-end gap-1.5 text-[13px] font-bold text-[#1B5E4A]">
-                    {msg.inputSource === "voice" ? (
-                      <>
-                        <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Voce trascritta</span>
-                      </>
-                    ) : (
-                      <>
-                        <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Messaggio scritto</span>
-                      </>
-                    )}
-                  </div>
-                  <p className="text-[18px] font-bold leading-snug break-words">
-                    {msg.textIt}
-                  </p>
-                </div>
-              </div>
-            );
-          }
-
-          const isSpeakingThis = speakingMessageId === msg.id;
-          const visibleProposals =
-            msg.plan?.proposals.filter(
-              (p) => p.proposalType !== "discoverable_person",
-            ) ?? [];
-
-          return (
-            <div key={msg.id} className="flex justify-start">
-              <div className="w-full space-y-3 rounded-3xl rounded-bl-md border border-[#DFDBD0] bg-white p-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[15px] font-extrabold text-[#C8470B]">
-                      <VicMascot size="sm" withBadge={false} className="!h-7 !w-7" />
-                      Vic
-                    </span>
-
-                    {msg.plan ? (
-                      msg.plan.decisionSource === "llm_organizer" ? (
-                        <Badge tone="sage">Decisione Vicini AI</Badge>
-                      ) : msg.plan.decisionSource === "deterministic_fallback" ? (
-                        <Badge tone="sky">Modalità guidata locale</Badge>
-                      ) : (
-                        <Badge tone="neutral">Nessuna opzione compatibile</Badge>
-                      )
-                    ) : null}
-
-                    {msg.plan?.adaptedFromDailyQuestion ? (
-                      <Badge tone="lavender">Adattato alla Domanda del giorno</Badge>
-                    ) : null}
-
-                    {msg.planIsDemo ? (
-                      <DemoLabel text="Preview mock locale" />
-                    ) : null}
-                  </div>
-
-                  {/* Replay control on every assistant bubble */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isSpeakingThis) {
-                        stopSpeaking();
-                      } else {
-                        speakMessage(msg.id, msg.textIt, true);
-                      }
-                    }}
-                    aria-label={
-                      isSpeakingThis
-                        ? "Ferma riproduzione risposta"
-                        : "Ascolta di nuovo questa risposta"
-                    }
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[#DFDBD0] bg-[#FAF9F6] px-3 py-1 text-[14px] font-bold text-[#0F172A] hover:bg-[#EFECE4] cursor-pointer"
-                  >
-                    {isSpeakingThis ? (
-                      <>
-                        <Square className="h-4 w-4 text-[#B91C1C]" />
-                        Ferma
-                      </>
-                    ) : (
-                      <>
-                        <Volume2 className="h-4 w-4 text-[#1B5E4A]" />
-                        Ascolta
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {/* Exact assistant text that is pronounced */}
-                <p className="text-[18px] leading-relaxed text-[#1A1A1A] break-words">
+              <div key={msg.id} className="flex flex-col items-start space-y-3">
+                {/* Left-aligned natural text — no decorated card around prose, no repeated large avatar */}
+                <p className="text-[19px] leading-relaxed text-[#1A1A1A] break-words">
                   {msg.textIt}
                 </p>
 
-                {msg.plan?.decisionSource === "deterministic_fallback" &&
-                msg.plan.fallbackReasonCode ? (
-                  <p className="rounded-2xl bg-[#FAF9F6] px-3.5 py-2 text-[15px] font-medium text-[#44403C]">
-                    {FALLBACK_EXPLANATION_IT[msg.plan.fallbackReasonCode]}
+                {/* Discreet natural-language source disclosure when relevant */}
+                {msg.plan?.decisionSource === "deterministic_fallback" ? (
+                  <p className="text-[15px] text-[#57534E]">
+                    Proposte scelte in modalità locale guidata.
                   </p>
                 ) : null}
 
-                {/* Validated Event / Neighbor Activity Proposal Cards inside assistant turn */}
-                {visibleProposals.length > 0 && msg.plan ? (
-                  <div className="space-y-3 pt-1">
-                    {visibleProposals.map((proposal) => (
+                {msg.planIsDemo ? (
+                  <p className="text-[15px] font-semibold text-[#78350F]">
+                    Modalità anteprima locale con dati dimostrativi.
+                  </p>
+                ) : null}
+
+                {/* Validated Event Proposal Cards directly inside relevant assistant message */}
+                {msg.plan && msg.plan.proposals.length > 0 ? (
+                  <div className="w-full space-y-3">
+                    {msg.plan.proposals.map((proposal) => (
                       <ProposalCard
                         key={proposal.proposalId}
                         proposal={proposal}
@@ -904,145 +790,148 @@ export function VicAssistantView() {
                   </div>
                 ) : null}
 
-                {/* Quick clarification / follow-up buttons */}
-                {msg.quickReplies && msg.quickReplies.length > 0 ? (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {msg.quickReplies.map((qr) => (
-                      <button
-                        key={qr.promptText}
-                        type="button"
-                        disabled={loading}
-                        onClick={() =>
-                          void handleUserUtterance(qr.promptText, "text")
-                        }
-                        className="inline-flex min-h-[48px] items-center gap-1.5 rounded-2xl border-2 border-[#C4B5FD] bg-[#EFEAFE] px-4 py-2 text-[16px] font-bold text-[#2E1065] hover:bg-[#E2D8FC] cursor-pointer disabled:opacity-60"
-                      >
-                        <Sparkles className="h-4 w-4 shrink-0" />
-                        {qr.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
+                {/* Discreet replay / stop control + optional contextual links */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isSpeakingThis) {
+                        stopSpeaking();
+                      } else {
+                        speakText(msg.id, msg.textIt);
+                      }
+                    }}
+                    aria-label={
+                      isSpeakingThis
+                        ? "Ferma riproduzione"
+                        : "Ascolta risposta"
+                    }
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 py-1.5 text-[15px] font-semibold text-[#44403C] hover:bg-[#EFECE4] cursor-pointer"
+                  >
+                    {isSpeakingThis ? (
+                      <>
+                        <Square className="h-4 w-4 text-[#B91C1C]" />
+                        Ferma
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-4 w-4 text-[#1B5E4A]" />
+                        Ascolta
+                      </>
+                    )}
+                  </button>
 
-                {/* Navigation links when relevant */}
-                {msg.showEventsLink || msg.showScopriLink || msg.showProfiloLink ? (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {msg.showEventsLink ? (
-                      <Link
-                        href="/eventi"
-                        className="inline-flex min-h-[46px] items-center gap-1.5 rounded-2xl border border-[#1B5E4A] bg-[#E6F6EC] px-3.5 py-2 text-[16px] font-bold text-[#14532D] hover:bg-[#D5EEDF]"
-                      >
-                        <Calendar className="h-4 w-4" aria-hidden="true" />
-                        Eventi
-                      </Link>
-                    ) : null}
-                    {msg.showScopriLink ? (
-                      <Link
-                        href="/scopri"
-                        className="inline-flex min-h-[46px] items-center gap-1.5 rounded-2xl border border-[#CFCBC0] bg-[#FAF9F6] px-3.5 py-2 text-[16px] font-bold text-[#0F172A] hover:bg-[#EFECE4]"
-                      >
-                        <Compass className="h-4 w-4" aria-hidden="true" />
-                        Scopri
-                      </Link>
-                    ) : null}
-                    {msg.showProfiloLink ? (
-                      <Link
-                        href="/profilo"
-                        className="inline-flex min-h-[46px] items-center gap-1.5 rounded-2xl border border-[#CFCBC0] bg-[#FAF9F6] px-3.5 py-2 text-[16px] font-bold text-[#0F172A] hover:bg-[#EFECE4]"
-                      >
-                        <User className="h-4 w-4" aria-hidden="true" />
-                        Profilo
-                      </Link>
-                    ) : null}
-                  </div>
-                ) : null}
+                  {msg.showEventsLink ? (
+                    <Link
+                      href="/eventi"
+                      className="inline-flex min-h-[44px] items-center rounded-full px-3.5 py-1.5 text-[15px] font-bold text-[#1B5E4A] underline underline-offset-4 hover:bg-[#E6F6EC]"
+                    >
+                      Vai a Eventi
+                    </Link>
+                  ) : null}
+                  {msg.showScopriLink ? (
+                    <Link
+                      href="/scopri"
+                      className="inline-flex min-h-[44px] items-center rounded-full px-3.5 py-1.5 text-[15px] font-bold text-[#1B5E4A] underline underline-offset-4 hover:bg-[#E6F6EC]"
+                    >
+                      Vai a Scopri
+                    </Link>
+                  ) : null}
+                  {msg.showProfiloLink ? (
+                    <Link
+                      href="/profilo"
+                      className="inline-flex min-h-[44px] items-center rounded-full px-3.5 py-1.5 text-[15px] font-bold text-[#1B5E4A] underline underline-offset-4 hover:bg-[#E6F6EC]"
+                    >
+                      Vai a Profilo
+                    </Link>
+                  ) : null}
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
 
-        {loading ? (
-          <LoadingCard label="Vic sta cercando le proposte per te..." />
-        ) : null}
+          {loading ? (
+            <p className="text-[18px] font-semibold text-[#57534E]">
+              Vic sta cercando le proposte...
+            </p>
+          ) : null}
 
-        {error ? (
-          <div className="space-y-2.5">
+          {error ? (
             <ErrorBanner
               message={error}
               onRetry={
                 lastSubmittedPrompt
                   ? () =>
-                      void handleUserUtterance(
+                      void handleSubmitUtterance(
                         lastSubmittedPrompt.text,
                         lastSubmittedPrompt.source,
                       )
                   : undefined
               }
             />
-            {needsRefresh && lastSubmittedPrompt ? (
-              <Button
-                variant="primary"
-                fullWidth
-                onClick={() =>
-                  void handleUserUtterance(
-                    lastSubmittedPrompt.text,
-                    lastSubmittedPrompt.source,
-                  )
-                }
-              >
-                <RefreshCw className="h-5 w-5" aria-hidden="true" />
-                Chiedi proposte aggiornate
-              </Button>
-            ) : null}
+          ) : null}
+
+          <div ref={threadEndRef} />
+        </section>
+      )}
+
+      {/* Persistent Unified Bottom Message Composer */}
+      <div className="sticky bottom-[74px] min-[360px]:bottom-[78px] z-30 space-y-2 bg-[#FAF9F6]/95 pt-2 pb-8 backdrop-blur">
+        {listening ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center justify-between gap-2 rounded-2xl border border-[#FDBA74] bg-[#FFF7ED] px-3.5 py-2 text-[15px] font-bold text-[#9A3412]"
+          >
+            <span className="flex items-center gap-2">
+              <Mic className="h-4 w-4 animate-pulse" aria-hidden="true" />
+              Sto ascoltando...
+            </span>
+            <button
+              type="button"
+              onClick={handleMicClick}
+              className="min-h-[36px] rounded-xl bg-white px-2.5 text-[14px] font-bold text-[#9A3412] border border-[#FDBA74] cursor-pointer"
+            >
+              Ferma
+            </button>
           </div>
         ) : null}
 
-        <div ref={threadEndRef} />
-      </section>
-
-      {/* Quick Prompts & Supported Follow-Up Chips */}
-      <section aria-label="Azioni rapide per Vic" className="space-y-2.5">
-        <h2 className="text-[18px] font-extrabold text-[#0F172A]">
-          {hasAnyPlan ? "Oppure continua così:" : "Cosa posso chiederti?"}
-        </h2>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {(hasAnyPlan ? FOLLOWUP_CHIPS : QUICK_IDEAS).map((item) => (
-            <button
-              key={item.promptText}
-              type="button"
-              disabled={loading}
-              onClick={() => void handleUserUtterance(item.promptText, "text")}
-              className="flex min-h-[52px] items-center justify-between gap-2 rounded-2xl border-2 border-[#DFDBD0] bg-white px-4 py-2.5 text-left text-[17px] font-bold text-[#0F172A] hover:border-[#1B5E4A] hover:bg-[#F2FBF5] cursor-pointer disabled:opacity-60"
-            >
-              <span>{item.label}</span>
-              <Sparkles
-                className="h-5 w-5 shrink-0 text-[#C8470B]"
-                aria-hidden="true"
-              />
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* Unified Voice + Text Composer */}
-      <Card tone="lavender" className="space-y-3">
-        {voiceDraftReady ? (
+        {speakingMessageId ? (
           <div
             role="status"
-            className="flex items-center justify-between gap-2 rounded-2xl border border-[#FDBA74] bg-[#FFF7ED] px-3.5 py-2 text-[15px] font-bold text-[#9A3412]"
+            aria-live="polite"
+            className="flex items-center justify-between gap-2 rounded-2xl border border-[#86EFAC] bg-[#F0FDF4] px-3.5 py-2 text-[15px] font-bold text-[#14532D]"
           >
-            <span>
-              Trascrizione vocale pronta: controlla o modifica il testo prima di inviare.
+            <span className="flex items-center gap-2">
+              <Volume2 className="h-4 w-4 animate-pulse" aria-hidden="true" />
+              Vic sta parlando...
             </span>
+            <button
+              type="button"
+              onClick={stopSpeaking}
+              className="min-h-[36px] rounded-xl bg-white px-2.5 text-[14px] font-bold text-[#14532D] border border-[#86EFAC] cursor-pointer"
+            >
+              Ferma
+            </button>
+          </div>
+        ) : null}
+
+        {voiceTranscriptPending ? (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-2xl border border-[#D8D4C9] bg-white px-3.5 py-2 text-[15px] font-semibold text-[#292524]"
+          >
+            <span>Controlla o modifica il testo prima di inviare.</span>
             <button
               type="button"
               onClick={() => {
                 setInputText("");
                 setInputSource("text");
-                setVoiceDraftReady(false);
+                setVoiceTranscriptPending(false);
               }}
-              aria-label="Cancella trascrizione vocale"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#9A3412] cursor-pointer"
+              aria-label="Cancella trascrizione"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F3F1EA] text-[#1A1A1A] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1052,79 +941,76 @@ export function VicAssistantView() {
         {voiceNotice ? (
           <p
             role="status"
-            className="rounded-2xl border border-[#F5C573] bg-[#FFF4E0] px-3.5 py-2.5 text-[15px] font-semibold text-[#7C2D12]"
+            className="rounded-2xl border border-[#F5C573] bg-[#FFF4E0] px-3.5 py-2 text-[15px] font-semibold text-[#7C2D12]"
           >
             {voiceNotice}
           </p>
         ) : null}
 
-        <form onSubmit={handleFormSubmit} className="space-y-3">
-          <div>
-            <label
-              htmlFor="vic-chat-input"
-              className="block text-[17px] font-extrabold text-[#2E1065]"
-            >
-              Scrivi o detta il tuo messaggio
-            </label>
-            <input
-              ref={textInputRef}
-              id="vic-chat-input"
-              type="text"
-              value={inputText}
-              onChange={(e) => {
-                setInputText(e.target.value);
-                if (!voiceDraftReady) {
-                  setInputSource("text");
+        <form
+          onSubmit={handleComposerSubmit}
+          className="flex items-end gap-2 rounded-3xl border-2 border-[#D4CFC3] bg-white p-2 shadow-sm focus-within:border-[#1B5E4A]"
+        >
+          <label htmlFor="vic-composer-input" className="sr-only">
+            Scrivi a Vic
+          </label>
+          <textarea
+            ref={textareaRef}
+            id="vic-composer-input"
+            rows={1}
+            value={inputText}
+            onChange={(e) => {
+              setInputText(e.target.value);
+              if (!voiceTranscriptPending) {
+                setInputSource("text");
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                if (inputText.trim() && !loading) {
+                  void handleSubmitUtterance(inputText, inputSource);
                 }
-              }}
-              placeholder="Es. Trova attività vicine a me..."
-              className="mt-1.5 min-h-[54px] w-full rounded-2xl border-2 border-[#B9A7F5] bg-white px-4 text-[18px] text-[#0F172A]"
-            />
-          </div>
+              }
+            }}
+            placeholder="Scrivi a Vic..."
+            className="min-h-[48px] max-h-32 flex-1 resize-none bg-transparent px-2.5 py-2.5 text-[18px] leading-snug text-[#0F172A] placeholder:text-[#78716C] focus:outline-none"
+          />
 
-          <div className="flex flex-col gap-2.5 sm:flex-row">
-            <Button
-              type="button"
-              variant="orange"
-              size="lg"
-              fullWidth
-              onClick={handleVoiceClick}
-              aria-pressed={listening}
-              className="rounded-full"
-            >
-              {listening ? (
-                <>
-                  <MicOff className="h-6 w-6" aria-hidden="true" />
-                  Ferma ascolto
-                </>
-              ) : (
-                <>
-                  <Mic className="h-6 w-6" aria-hidden="true" />
-                  Parla
-                </>
-              )}
-            </Button>
+          <button
+            type="button"
+            onClick={handleMicClick}
+            aria-label={
+              listening
+                ? "Ferma dettatura vocale"
+                : speechSupported
+                  ? "Detta messaggio con la voce"
+                  : "Dettatura vocale non supportata"
+            }
+            aria-pressed={listening}
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+              listening
+                ? "bg-[#B91C1C] text-white"
+                : "bg-[#FFF3E3] text-[#C8470B] hover:bg-[#FFE3C2]"
+            }`}
+          >
+            {listening ? (
+              <MicOff className="h-6 w-6" aria-hidden="true" />
+            ) : (
+              <Mic className="h-6 w-6" aria-hidden="true" />
+            )}
+          </button>
 
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              fullWidth
-              disabled={loading || !inputText.trim()}
-              className="rounded-full"
-            >
-              <Send className="h-5 w-5" aria-hidden="true" />
-              Invia
-            </Button>
-          </div>
-
-          {!speechSupported ? (
-            <p className="text-[14px] text-[#3B0764]">
-              Se la dettatura vocale non è supportata dal browser, puoi sempre scrivere qui sopra o scegliere un&apos;azione rapida.
-            </p>
-          ) : null}
+          <button
+            type="submit"
+            disabled={loading || !inputText.trim()}
+            aria-label="Invia messaggio"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#1B5E4A] text-white transition-colors hover:bg-[#144939] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+          >
+            <Send className="h-5 w-5" aria-hidden="true" />
+          </button>
         </form>
-      </Card>
+      </div>
 
       <ConfirmDialog
         open={Boolean(pendingConfirm)}
@@ -1133,7 +1019,7 @@ export function VicAssistantView() {
           pendingConfirm?.proposal.proposalType === "existing_event"
             ? `Confermando ti iscriverai all'evento "${pendingConfirm.proposal.event.title}" presso ${pendingConfirm.proposal.event.venueName}.`
             : pendingConfirm?.proposal.proposalType === "neighbor_activity_draft"
-              ? `Confermando creeremo l'evento "${pendingConfirm.proposal.activityDraft.title}" presso ${pendingConfirm.proposal.activityDraft.venueName} e invieremo gli inviti ai vicini indicati.`
+              ? `Confermando creeremo l'evento "${pendingConfirm.proposal.activityDraft.title}" presso ${pendingConfirm.proposal.activityDraft.venueName} e invieremo gli inviti ai tuoi amici.`
               : ""
         }
         confirmLabel="Sì, conferma"

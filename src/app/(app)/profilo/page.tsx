@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import {
+  CAREGIVER_PERMISSION_SCOPES,
+  CAREGIVER_PERMISSION_SCOPE_LABELS_IT,
   DAY_GROUPS,
   INTEREST_TAGS,
   NEIGHBORHOODS,
@@ -24,6 +26,8 @@ import {
   SOCIAL_ACTIVITY_PACES,
   TIME_SLOTS,
   type AvailabilitySlotDTO,
+  type CaregiverGrantRecordDTO,
+  type CaregiverPermissionScope,
   type ConnectionsListResponse,
   type GetProfileResponse,
   type InterestTag,
@@ -31,7 +35,6 @@ import {
   type NoveltyPreference,
   type SocialActivityPace,
 } from "@/contracts";
-import type { CaregiverPermissionGrants } from "@/lib/caregiver-types";
 import { SeniorShell } from "@/components/layout/SeniorShell";
 import { useApp } from "@/components/layout/AppContext";
 import {
@@ -63,7 +66,7 @@ type ProfileSection =
 
 type CaregiverGrantsState =
   | { status: "loading" }
-  | { status: "ready"; grants: CaregiverPermissionGrants }
+  | { status: "ready"; grants: CaregiverGrantRecordDTO | null }
   | { status: "unavailable" }
   | { status: "error"; message: string };
 
@@ -105,8 +108,11 @@ export default function ProfiloPage() {
   const loadCaregiverGrants = useCallback(async () => {
     setGrantsState({ status: "loading" });
     try {
-      const res = await viciniApi.getCaregiverPermissions();
-      setGrantsState({ status: "ready", grants: res.data });
+      const res = await viciniApi.getCaregiverGrants();
+      setGrantsState({
+        status: "ready",
+        grants: res.data.relationships[0] ?? null,
+      });
     } catch (err) {
       if (
         err instanceof ViciniApiError &&
@@ -178,21 +184,22 @@ export default function ProfiloPage() {
   }
 
   async function updateServerGrant(
-    scopeKey: keyof CaregiverPermissionGrants["scopes"],
+    scopeKey: CaregiverPermissionScope,
     value: boolean,
   ) {
-    if (grantsState.status !== "ready") return;
+    if (grantsState.status !== "ready" || !grantsState.grants) return;
     setSaving(true);
     try {
-      const nextScopes = {
-        ...grantsState.grants.scopes,
+      const nextGrants = {
+        ...grantsState.grants.grants,
         [scopeKey]: value,
       };
-      const res = await viciniApi.updateCaregiverPermissions({
-        relationshipId: grantsState.grants.relationshipId,
-        scopes: nextScopes,
+      const updated = await viciniApi.updateCaregiverGrants({
+        caregiverUserId: grantsState.grants.caregiverUserId,
+        relationshipStatus: "active",
+        grants: nextGrants,
       });
-      setGrantsState({ status: "ready", grants: res.data });
+      setGrantsState({ status: "ready", grants: updated.data });
       showToast("Autorizzazione Caregiver aggiornata sul server.", "success");
     } catch (err) {
       showToast(
@@ -207,16 +214,15 @@ export default function ProfiloPage() {
   }
 
   async function handleRevokeCaregiver() {
-    if (grantsState.status !== "ready") return;
+    if (grantsState.status !== "ready" || !grantsState.grants) return;
     setSaving(true);
     try {
-      await viciniApi.revokeCaregiverRelationship(
-        grantsState.grants.relationshipId,
-      );
-      setGrantsState({
-        status: "ready",
-        grants: { ...grantsState.grants, status: "revoked" },
+      const updated = await viciniApi.updateCaregiverGrants({
+        caregiverUserId: grantsState.grants.caregiverUserId,
+        relationshipStatus: "revoked",
+        grants: grantsState.grants.grants,
       });
+      setGrantsState({ status: "ready", grants: updated.data });
       setRevokeConfirmOpen(false);
       showToast("Accesso Caregiver revocato immediatamente.", "info");
     } catch (err) {
@@ -722,7 +728,7 @@ export default function ProfiloPage() {
                           <Lock className="mt-0.5 h-5 w-5 shrink-0 text-[#6D28D9]" />
                           <p>
                             Le autorizzazioni Caregiver lato server (
-                            <code>/api/caregiver/permissions</code>) sono in attesa di attivazione backend. Per sicurezza, nessun dato protetto viene condiviso tramite memoria locale del browser.
+                            <code>/api/users/me/caregiver-grants</code>) sono in attesa di attivazione backend. Per sicurezza, nessun dato protetto viene condiviso tramite memoria locale del browser.
                           </p>
                         </div>
                       ) : grantsState.status === "error" ? (
@@ -730,7 +736,11 @@ export default function ProfiloPage() {
                           message={grantsState.message}
                           onRetry={() => void loadCaregiverGrants()}
                         />
-                      ) : grantsState.grants.status === "revoked" ? (
+                      ) : !grantsState.grants ? (
+                        <p className="rounded-xl bg-white p-3.5 text-[16px] text-[#292524]">
+                          Nessun familiare collegato al momento.
+                        </p>
+                      ) : grantsState.grants.relationshipStatus === "revoked" ? (
                         <p className="rounded-xl bg-white p-3.5 text-[17px] font-bold text-[#7C2D12]">
                           Accesso revocato per {grantsState.grants.caregiverDisplayName}. Nessun dato viene condiviso.
                         </p>
@@ -740,73 +750,19 @@ export default function ProfiloPage() {
                             Familiare collegato:{" "}
                             <strong>
                               {grantsState.grants.caregiverDisplayName}
-                            </strong>
-                            . Ogni modifica ha effetto immediato sul server.
+                            </strong>{" "}
+                            ({grantsState.grants.relationshipLabelIt}). Ogni modifica ha effetto immediato sul server.
                           </p>
-                          <ToggleSwitch
-                            id="cg-grant-events"
-                            label="Condividi attività in programma"
-                            checked={grantsState.grants.scopes.upcomingEvents}
-                            disabled={saving}
-                            onChange={(v) =>
-                              void updateServerGrant("upcomingEvents", v)
-                            }
-                          />
-                          <ToggleSwitch
-                            id="cg-grant-connections"
-                            label="Condividi numero conoscenze"
-                            checked={grantsState.grants.scopes.connectionsCount}
-                            disabled={saving}
-                            onChange={(v) =>
-                              void updateServerGrant("connectionsCount", v)
-                            }
-                          />
-                          <ToggleSwitch
-                            id="cg-grant-interests"
-                            label="Condividi interessi e preferenze sociali"
-                            checked={
-                              grantsState.grants.scopes.interestsAndPreferences
-                            }
-                            disabled={saving}
-                            onChange={(v) =>
-                              void updateServerGrant(
-                                "interestsAndPreferences",
-                                v,
-                              )
-                            }
-                          />
-                          <ToggleSwitch
-                            id="cg-grant-activity"
-                            label="Condividi indicatore attività registrata (28 giorni)"
-                            checked={
-                              grantsState.grants.scopes.recordedSocialActivity
-                            }
-                            disabled={saving}
-                            onChange={(v) =>
-                              void updateServerGrant(
-                                "recordedSocialActivity",
-                                v,
-                              )
-                            }
-                          />
-                          <ToggleSwitch
-                            id="cg-grant-steps"
-                            label="Condividi passi giornalieri (fonte sintetica)"
-                            checked={grantsState.grants.scopes.syntheticSteps}
-                            disabled={saving}
-                            onChange={(v) =>
-                              void updateServerGrant("syntheticSteps", v)
-                            }
-                          />
-                          <ToggleSwitch
-                            id="cg-grant-notifs"
-                            label="Condividi notifiche di attività"
-                            checked={grantsState.grants.scopes.notifications}
-                            disabled={saving}
-                            onChange={(v) =>
-                              void updateServerGrant("notifications", v)
-                            }
-                          />
+                          {CAREGIVER_PERMISSION_SCOPES.map((scope) => (
+                            <ToggleSwitch
+                              key={scope}
+                              id={`cg-grant-${scope}`}
+                              label={CAREGIVER_PERMISSION_SCOPE_LABELS_IT[scope]}
+                              checked={grantsState.grants!.grants[scope]}
+                              disabled={saving}
+                              onChange={(v) => void updateServerGrant(scope, v)}
+                            />
+                          ))}
                           <div className="pt-2">
                             <Button
                               variant="danger"

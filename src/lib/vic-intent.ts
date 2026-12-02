@@ -2,12 +2,9 @@ import type {
   NoveltyPreference,
   ObjectiveType,
   PreferredDayGroup,
+  SocialDiscoveryGoal,
+  VicIntentKind,
 } from "@/contracts";
-
-export type VicSupportedObjectiveType = Exclude<
-  ObjectiveType,
-  "discover_people"
->;
 
 export type VicRefinementKind =
   | "another_activity"
@@ -19,34 +16,33 @@ export type VicRefinementKind =
 
 export type VicRouteResult =
   | {
-      kind: "planner_objective";
-      objectiveType: VicSupportedObjectiveType;
+      intentKind: Extract<VicIntentKind, "organize_request">;
+      objectiveType: ObjectiveType;
+      socialGoal?: SocialDiscoveryGoal;
       noveltyOverride?: NoveltyPreference;
       preferredDayGroup?: PreferredDayGroup;
       strictTimeConstraint?: boolean;
     }
   | {
-      kind: "followup_refinement";
-      refinement: VicRefinementKind;
+      intentKind: Extract<VicIntentKind, "refine_previous">;
+      refinement?: VicRefinementKind;
+      unsupportedReason?: "time_of_day" | "unsupported_filter";
+      unsupportedReplyIt?: string;
+      repeatLast?: boolean;
     }
   | {
-      kind: "unsupported_refinement";
-      reasonCode: "time_of_day" | "unsupported_filter";
+      intentKind: Extract<VicIntentKind, "explain_proposals">;
+    }
+  | {
+      intentKind: Extract<VicIntentKind, "app_help">;
       replyIt: string;
     }
   | {
-      kind: "repeat_last";
-    }
-  | {
-      kind: "app_help";
+      intentKind: Extract<VicIntentKind, "clarification_needed">;
       replyIt: string;
     }
   | {
-      kind: "clarification_needed";
-      replyIt: string;
-    }
-  | {
-      kind: "out_of_domain";
+      intentKind: Extract<VicIntentKind, "out_of_domain">;
       replyIt: string;
     };
 
@@ -54,18 +50,13 @@ export const VIC_OUT_OF_DOMAIN_REPLY_IT =
   "Sono Vic, il tuo assistente per organizzare attività e momenti da trascorrere insieme. Posso aiutarti a trovare un evento, organizzare un incontro o utilizzare Vicini.";
 
 export const VIC_UNSUPPORTED_TIME_REPLY_IT =
-  "Al momento dalla chat posso filtrare solo per giorni feriali o fine settimana, attività più tranquille o nuove proposte, ma non per singola fascia oraria come mattino, pomeriggio o sera. Puoi impostare le tue fasce orarie nel Profilo oppure controllare tutti gli orari in Scopri ed Eventi.";
+  "Dalla chat posso filtrare per giorni feriali o fine settimana, attività più tranquille o nuove idee, ma non per singola fascia oraria come mattino, pomeriggio o sera. Puoi salvare la tua fascia preferita nel Profilo o vedere tutti gli orari in Scopri.";
 
 export const VIC_UNSUPPORTED_FILTER_REPLY_IT =
-  "Al momento dalla chat posso aggiornare solo questi criteri: attività più tranquille, nuove idee, giorni feriali, fine settimana oppure altre proposte. Per esplorare tutti i dettagli puoi usare i filtri nella sezione Scopri.";
+  "Dalla chat posso aggiornare solo questi criteri: attività più tranquille, nuove idee, giorni feriali, fine settimana oppure altre proposte. Puoi esplorare tutti gli altri dettagli nella sezione Scopri.";
 
 export const VIC_CLARIFICATION_REPLY_IT =
-  "Volentieri! Dimmi pure cosa preferisci fare: cercare un'attività vicino a te, trovare un evento per fare nuove conoscenze oppure organizzare un incontro con i tuoi vicini.";
-
-function hasWord(text: string, pattern: string): boolean {
-  const re = new RegExp(`(?:^|[^\\p{L}])${pattern}(?=$|[^\\p{L}])`, "iu");
-  return re.test(text);
-}
+  "Dimmi pure cosa preferisci fare: cercare un'attività per te, partecipare a un evento per fare nuove conoscenze oppure organizzare un incontro con i tuoi amici.";
 
 function hasPhrase(text: string, pattern: string): boolean {
   const re = new RegExp(`(?:^|[^\\p{L}])${pattern}(?=$|[^\\p{L}])`, "iu");
@@ -73,10 +64,9 @@ function hasPhrase(text: string, pattern: string): boolean {
 }
 
 /**
- * Deterministic, closed-world Italian router for Vic.
- * Never defaults unrelated or vague inputs to `discover_activities`,
- * never routes to `discover_people` (all discovery is event-centered),
- * and detects unsupported follow-ups honestly without invoking the LLM.
+ * Deterministic DEC-20 Italian domain router conforming strictly to
+ * `VicIntentKindSchema`. Never forwards arbitrary out-of-domain or raw
+ * transcripts as `discover_activities` fallback.
  */
 export function routeVicMessage(
   text: string,
@@ -85,43 +75,56 @@ export function routeVicMessage(
   const normalized = text.trim().toLowerCase();
   if (!normalized) {
     return {
-      kind: "clarification_needed",
+      intentKind: "clarification_needed",
       replyIt: VIC_CLARIFICATION_REPLY_IT,
     };
   }
 
-  // 1. Repeat last assistant message (local, zero LLM)
+  // 1. Repeat last assistant response (local, zero LLM)
   if (
     hasPhrase(
       normalized,
       "(?:ripeti(?:\\s+quello\\s+che\\s+hai\\s+detto)?|puoi\\s+ripetere|ridimmi|non\\s+ho\\s+capito\\s+ripeti|rileggi)",
     )
   ) {
-    return { kind: "repeat_last" };
+    return {
+      intentKind: "refine_previous",
+      repeatLast: true,
+    };
   }
 
-  // 2. Explicit out-of-domain guard (weather, recipes, math, politics, health/medicine, TV/news, trivia)
+  // 2. Explain proposals using validated server-rendered reasons (local, zero LLM)
+  if (
+    hasPhrase(
+      normalized,
+      "(?:perch[eé]\\s+quest[aeo]\\s+propost[ae]|perch[eé]\\s+(?:questo|questa|questi|me\\s+l[oi]\\s+proponi|hai\\s+scelto)|spiegami\\s+perch[eé]|come\\s+mai\\s+quest[aeoi]|motivo\\s+della\\s+proposta)",
+    )
+  ) {
+    return {
+      intentKind: "explain_proposals",
+    };
+  }
+
+  // 3. Explicit out-of-domain guard (weather, recipes, math, politics, health/medicine, TV/news, trivia)
   const isExplicitOutOfDomain =
     hasPhrase(
       normalized,
       "(?:che\\s+tempo\\s+fa|previsioni\\s+meteo|meteo|piover[àa]|temperatura|capitale\\s+d|ricetta|come\\s+si\\s+(?:fa|cucina)|cucinare\\s+(?:la|il|un)|medicina|farmaco|mal\\s+di\\s+testa|dolore|sintomi|diagnosi|dottore|ospedale|partita\\s+di|calcio|borsa|azioni|politica|elezioni|barzelletta|poesia|traduci|che\\s+ore\\s+sono|che\\s+giorno\\s+[èe]|quanto\\s+fa\\s+\\d|notizie\\s+dal\\s+mondo|sanremo|televisione|in\\s+tv|oroscopo|pensione|bolletta)",
-    ) ||
-    /^\s*\d+\s*[+\-*/x]\s*\d+/i.test(normalized);
+    ) || /^\s*\d+\s*[+\-*/x]\s*\d+/i.test(normalized);
 
-  // Allow Vicini-specific terms to rescue edge cases only if explicitly asking about events/app
   const hasViciniDomainAnchor = hasPhrase(
     normalized,
-    "(?:vicini|evento|eventi|attivit[àa]|incontro|incontri|passeggiat[ae]|caff[èe]|lettura|laboratorio|giardinaggio|mappa|invit[oi]|profilo|conoscenz[ae]|vicino|vicine|quartiere|compagnia|uscire|gruppo)",
+    "(?:vicini|evento|eventi|attivit[àa]|incontro|incontri|passeggiat[ae]|caff[èe]|lettura|laboratorio|giardinaggio|mappa|invit[oi]|profilo|conoscenz[ae]|vicino|vicine|quartiere|compagnia|uscire|gruppo|amic[oi])",
   );
 
   if (isExplicitOutOfDomain && !hasViciniDomainAnchor) {
     return {
-      kind: "out_of_domain",
+      intentKind: "out_of_domain",
       replyIt: VIC_OUT_OF_DOMAIN_REPLY_IT,
     };
   }
 
-  // 3. Static application help (local, zero LLM)
+  // 4. Static application help (local, zero LLM)
   if (
     hasPhrase(
       normalized,
@@ -130,65 +133,67 @@ export function routeVicMessage(
   ) {
     if (hasPhrase(normalized, "(?:mappa|elenco|scopri)")) {
       return {
-        kind: "app_help",
+        intentKind: "app_help",
         replyIt:
-          "Nella sezione Scopri trovi la mappa interattiva del quartiere e l'elenco semplice di tutti gli eventi. Se preferisci leggere con calma senza mappa, tocca Vista Elenco.",
+          "Nella sezione Scopri trovi la mappa del quartiere e l'elenco degli eventi. Se preferisci leggere con calma senza usare la mappa, tocca Vista Elenco.",
       };
     }
     if (hasPhrase(normalized, "(?:privacy|consens[oi]|caregiver|impostazioni|profilo)")) {
       return {
-        kind: "app_help",
+        intentKind: "app_help",
         replyIt:
-          "Nella sezione Profilo puoi gestire i tuoi interessi, le tue conoscenze e tutti i consensi di privacy in qualsiasi momento. Nessun dato o invito parte senza la tua scelta.",
+          "Nella sezione Profilo puoi gestire i tuoi interessi, le tue conoscenze e i consensi di privacy in qualsiasi momento.",
       };
     }
     if (hasPhrase(normalized, "(?:crea|creo|invit[oi]|eventi)")) {
       return {
-        kind: "app_help",
+        intentKind: "app_help",
         replyIt:
-          "Nella sezione Eventi vedi i tuoi prossimi appuntamenti, gli inviti ricevuti da accettare o rifiutare, e puoi creare un nuovo evento scegliendo un luogo pubblico del quartiere.",
+          "Nella sezione Eventi vedi i tuoi prossimi appuntamenti, gli inviti ricevuti e puoi creare un nuovo evento in un luogo pubblico.",
       };
     }
     return {
-      kind: "app_help",
+      intentKind: "app_help",
       replyIt:
-        "Con Vicini puoi rispondere alla Domanda del giorno nella Home, esplorare attività sulla mappa o in elenco in Scopri, gestire inviti in Eventi o chiedere a me di preparare proposte da confermare.",
+        "Con Vicini puoi rispondere alla Domanda del giorno nella Home, scoprire eventi su mappa o elenco in Scopri, gestire gli inviti in Eventi oppure chiedere a me di preparare proposte da confermare.",
     };
   }
 
-  // 4. Unsupported conversational refinements (honest limitation, zero false memory)
-  const mentionsTimeOfDay = hasPhrase(
-    normalized,
-    "(?:al\\s+mattino|di\\s+mattina|la\\s+mattina|stamattina|al\\s+pomeriggio|di\\s+pomeriggio|il\\s+pomeriggio|alla\\s+sera|di\\s+sera|stasera|alle\\s+\\d{1,2})",
-  );
-  if (mentionsTimeOfDay) {
+  // 5. Unsupported refinements (honest limitation, zero false memory)
+  if (
+    hasPhrase(
+      normalized,
+      "(?:al\\s+mattino|di\\s+mattina|la\\s+mattina|stamattina|al\\s+pomeriggio|di\\s+pomeriggio|il\\s+pomeriggio|alla\\s+sera|di\\s+sera|stasera|alle\\s+\\d{1,2})",
+    )
+  ) {
     return {
-      kind: "unsupported_refinement",
-      reasonCode: "time_of_day",
-      replyIt: VIC_UNSUPPORTED_TIME_REPLY_IT,
+      intentKind: "refine_previous",
+      unsupportedReason: "time_of_day",
+      unsupportedReplyIt: VIC_UNSUPPORTED_TIME_REPLY_IT,
     };
   }
 
-  const mentionsUnsupportedFilter = hasPhrase(
-    normalized,
-    "(?:solo\\s+gratuit[oi]|gratis|prezzo|quanto\\s+costa|autobus|tram|metro|parcheggio|distanza\\s+massima|entro\\s+\\d+\\s*(?:km|metri))",
-  );
-  if (mentionsUnsupportedFilter) {
+  if (
+    hasPhrase(
+      normalized,
+      "(?:solo\\s+gratuit[oi]|gratis|prezzo|quanto\\s+costa|autobus|tram|metro|parcheggio|distanza\\s+massima|entro\\s+\\d+\\s*(?:km|metri))",
+    )
+  ) {
     return {
-      kind: "unsupported_refinement",
-      reasonCode: "unsupported_filter",
-      replyIt: VIC_UNSUPPORTED_FILTER_REPLY_IT,
+      intentKind: "refine_previous",
+      unsupportedReason: "unsupported_filter",
+      unsupportedReplyIt: VIC_UNSUPPORTED_FILTER_REPLY_IT,
     };
   }
 
-  // 5. Supported conversational follow-ups (maintain current objective & apply contract-supported constraints)
+  // 6. Supported conversational follow-ups
   if (
     hasPhrase(
       normalized,
       "(?:mostrami\\s+un['’]?altra|un['’]?altra\\s+attivit[àa]|un\\s+altro\\s+evento|altre\\s+proposte|qualcos['’]?altro|cambia\\s+proposta|altra\\s+opzione|non\\s+mi\\s+convince)",
     )
   ) {
-    return { kind: "followup_refinement", refinement: "another_activity" };
+    return { intentKind: "refine_previous", refinement: "another_activity" };
   }
 
   if (
@@ -197,7 +202,7 @@ export function routeVicMessage(
       "(?:pi[ùu]\\s+tranquill[oaie]|pi[ùu]\\s+calm[oaie]|meno\\s+impegnativ[oaie]|qualcosa\\s+di\\s+familiare|attivit[àa]\\s+familiari|ritmo\\s+pi[ùu]\\s+lento)",
     )
   ) {
-    return { kind: "followup_refinement", refinement: "calmer_or_familiar" };
+    return { intentKind: "refine_previous", refinement: "calmer_or_familiar" };
   }
 
   if (
@@ -206,7 +211,7 @@ export function routeVicMessage(
       "(?:qualcosa\\s+di\\s+nuovo|proponimi\\s+una\\s+novit[àa]|vorrei\\s+provare\\s+novit[àa]|qualcosa\\s+di\\s+diverso)",
     )
   ) {
-    return { kind: "followup_refinement", refinement: "more_exploratory" };
+    return { intentKind: "refine_previous", refinement: "more_exploratory" };
   }
 
   if (
@@ -214,9 +219,9 @@ export function routeVicMessage(
       normalized,
       "(?:(?:nel|il|di)\\s+fine\\s+settimana|weekend|sabato|domenica)",
     ) &&
-    !hasWord(normalized, "organizz(?:a|o|iamo|are)")
+    !hasPhrase(normalized, "organizz(?:a|o|iamo|are)")
   ) {
-    return { kind: "followup_refinement", refinement: "weekend" };
+    return { intentKind: "refine_previous", refinement: "weekend" };
   }
 
   if (
@@ -224,16 +229,16 @@ export function routeVicMessage(
       normalized,
       "(?:(?:nei|in)\\s+giorni\\s+feriali|durante\\s+la\\s+settimana|in\\s+settimana)",
     ) &&
-    !hasWord(normalized, "organizz(?:a|o|iamo|are)")
+    !hasPhrase(normalized, "organizz(?:a|o|iamo|are)")
   ) {
-    return { kind: "followup_refinement", refinement: "weekday" };
+    return { intentKind: "refine_previous", refinement: "weekday" };
   }
 
-  // 6. Core supported Vicini objectives (strictly activity/event-centered)
+  // 7. Executable DEC-20 planner requests (strictly event-centered)
   const hasExplicitOrganizeVerb =
-    hasWord(normalized, "organizz(?:a|o|iamo|are)") ||
-    hasWord(normalized, "invit(?:a|o|iamo|are)") ||
-    hasWord(normalized, "prepariamo") ||
+    hasPhrase(normalized, "organizz(?:a|o|iamo|are)") ||
+    hasPhrase(normalized, "invit(?:a|o|iamo|are)") ||
+    hasPhrase(normalized, "prepariamo") ||
     hasPhrase(
       normalized,
       "cre(?:a|iamo|are)\\s+(?:un|una|un['’]|uno)?\\s*(?:evento|attivit[àa]|incontro|gruppo)",
@@ -245,17 +250,16 @@ export function routeVicMessage(
   );
   if (hasMaintainIntent && !hasExplicitOrganizeVerb) {
     return {
-      kind: "planner_objective",
+      intentKind: "organize_request",
       objectiveType: "maintain_relationships",
     };
   }
 
   const hasNeighborGroupRef = hasPhrase(
     normalized,
-    "(?:con\\s+i\\s+miei\\s+vicini|con\\s+i\\s+vicini|per\\s+i\\s+miei\\s+vicini|per\\s+i\\s+vicini|ai\\s+miei\\s+vicini|ai\\s+vicini|insieme\\s+ai\\s+vicini|tra\\s+vicini|con\\s+le\\s+mie\\s+conoscenze|attivit[àa]\\s+di\\s+gruppo)",
+    "(?:con\\s+i\\s+miei\\s+(?:vicini|amici)|con\\s+i\\s+(?:vicini|amici)|per\\s+i\\s+miei\\s+(?:vicini|amici)|ai\\s+miei\\s+(?:vicini|amici)|insieme\\s+ai\\s+(?:vicini|amici)|con\\s+le\\s+mie\\s+conoscenze|attivit[àa]\\s+di\\s+gruppo)",
   );
 
-  // Extract optional day/novelty hints if included in a full objective sentence
   const preferredDayGroup: PreferredDayGroup | undefined = hasPhrase(
     normalized,
     "(?:fine\\s+settimana|weekend|sabato|domenica)",
@@ -274,7 +278,7 @@ export function routeVicMessage(
 
   if (hasExplicitOrganizeVerb || hasNeighborGroupRef) {
     return {
-      kind: "planner_objective",
+      intentKind: "organize_request",
       objectiveType: "organize_neighbors_activity",
       ...(preferredDayGroup
         ? { preferredDayGroup, strictTimeConstraint: true }
@@ -283,15 +287,17 @@ export function routeVicMessage(
     };
   }
 
-  // "Fai nuove conoscenze" -> event-centered organic meeting (NEVER discover_people!)
-  const hasNewConnectionsViaEvents = hasPhrase(
+  // Canonical social expansion request:
+  // objectiveType: "discover_activities", socialGoal: "meet_new_people_via_events"
+  const hasNewConnectionsGoal = hasPhrase(
     normalized,
-    "(?:fai\\s+nuove\\s+conoscenze|fare\\s+nuove\\s+conoscenze|nuove\\s+conoscenze|nuovi\\s+amici|fare\\s+amicizia|conoscere\\s+(?:nuove\\s+persone|gente|qualcuno)|incontrare\\s+(?:nuove\\s+)?persone|nuov[oi]\\s+hobby|hobby\\s+e\\s+conoscenze|socializzare)",
+    "(?:(?:vorrei|voglio|mi\\s+piacerebbe)\\s+fare\\s+nuove\\s+conoscenze|fai\\s+nuove\\s+conoscenze|fare\\s+nuove\\s+conoscenze|nuove\\s+conoscenze|nuovi\\s+amici|fare\\s+amicizia|conoscere\\s+(?:nuove\\s+persone|gente|qualcuno)|incontrare\\s+(?:nuove\\s+)?persone|socializzare)",
   );
-  if (hasNewConnectionsViaEvents) {
+  if (hasNewConnectionsGoal) {
     return {
-      kind: "planner_objective",
-      objectiveType: "meet_new_people_via_activity",
+      intentKind: "organize_request",
+      objectiveType: "discover_activities",
+      socialGoal: "meet_new_people_via_events",
       ...(preferredDayGroup
         ? { preferredDayGroup, strictTimeConstraint: true }
         : {}),
@@ -299,11 +305,28 @@ export function routeVicMessage(
     };
   }
 
-  // Explicit activity/event discovery (proximity words like "vicine a me" stay here!)
-  const hasExplicitActivityIntent = hasPhrase(
+  const hasExploreHobbiesGoal = hasPhrase(
     normalized,
-    "(?:trova|cerca|cerco|proponi|consiglia|vorrei\\s+fare|mi\\s+piacerebbe|voglio\\s+fare|quali|che|ci\\s+sono)\\s+.*?(?:attivit[àa]|event[oi]|incontr[oi]|passeggiat[ae]|caff[èe]|lettura|laboratori[oi]|giardinaggio|ceramica|pittura|muse[oi]|cinema|teatro|musica|carte|ginnastica|fotografia|qualcosa\\s+da\\s+fare|uscire)",
-  ) ||
+    "(?:nuov[oi]\\s+hobby|provare\\s+qualcosa\\s+di\\s+nuovo|scoprire\\s+(?:un\\s+nuovo\\s+)?hobby)",
+  );
+  if (hasExploreHobbiesGoal) {
+    return {
+      intentKind: "organize_request",
+      objectiveType: "discover_activities",
+      socialGoal: "explore_hobbies",
+      ...(preferredDayGroup
+        ? { preferredDayGroup, strictTimeConstraint: true }
+        : {}),
+      ...(noveltyOverride ? { noveltyOverride } : {}),
+    };
+  }
+
+  // Activity / event discovery
+  const hasExplicitActivityIntent =
+    hasPhrase(
+      normalized,
+      "(?:trova|cerca|cerco|proponi|consiglia|vorrei\\s+fare|mi\\s+piacerebbe|voglio\\s+fare|quali|che|ci\\s+sono)\\s+.*?(?:attivit[àa]|event[oi]|incontr[oi]|passeggiat[ae]|caff[èe]|lettura|laboratori[oi]|giardinaggio|ceramica|pittura|muse[oi]|cinema|teatro|musica|carte|ginnastica|fotografia|qualcosa\\s+da\\s+fare|uscire)",
+    ) ||
     hasPhrase(
       normalized,
       "(?:attivit[àa]\\s+vicin[aei]|event[oi]\\s+vicin[oi]|passeggiare|dipingere|leggere|un\\s+caff[èe]|giardinaggio|ceramica|pittura|lettura)",
@@ -311,8 +334,9 @@ export function routeVicMessage(
 
   if (hasExplicitActivityIntent) {
     return {
-      kind: "planner_objective",
+      intentKind: "organize_request",
       objectiveType: "discover_activities",
+      socialGoal: "balanced_activities",
       ...(preferredDayGroup
         ? { preferredDayGroup, strictTimeConstraint: true }
         : {}),
@@ -320,15 +344,14 @@ export function routeVicMessage(
     };
   }
 
-  // If user gave a short refinement like "altra" while an active plan is open
   if (hasActivePlan && hasPhrase(normalized, "(?:un['’]?altra|altra|altro|cambia)")) {
-    return { kind: "followup_refinement", refinement: "another_activity" };
+    return { intentKind: "refine_previous", refinement: "another_activity" };
   }
 
-  // 7. Ambiguous greetings / hedges -> ask clarification locally
+  // 8. Polite acknowledgement or ambiguous request
   if (hasPhrase(normalized, "(?:grazie|molto\\s+gentile)")) {
     return {
-      kind: "app_help",
+      intentKind: "app_help",
       replyIt:
         "Prego, è un piacere aiutarti! Quando vuoi possiamo cercare un altro evento o organizzare un incontro insieme.",
     };
@@ -341,25 +364,14 @@ export function routeVicMessage(
 
   if (isAmbiguousGreetingOrVague || hasViciniDomainAnchor) {
     return {
-      kind: "clarification_needed",
+      intentKind: "clarification_needed",
       replyIt: VIC_CLARIFICATION_REPLY_IT,
     };
   }
 
-  // 8. Any remaining non-Vicini utterance -> strict out-of-domain reply (never defaults to discover_activities)
+  // 9. Strict fallback: unrelated inputs never route to discover_activities
   return {
-    kind: "out_of_domain",
+    intentKind: "out_of_domain",
     replyIt: VIC_OUT_OF_DOMAIN_REPLY_IT,
   };
-}
-
-/**
- * Convenience helper returning the ObjectiveType when a message routes directly
- * to a planner objective, or `null` for local/out-of-domain/clarification routes.
- */
-export function inferObjectiveFromText(
-  text: string,
-): VicSupportedObjectiveType | null {
-  const routed = routeVicMessage(text, false);
-  return routed.kind === "planner_objective" ? routed.objectiveType : null;
 }

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  CAREGIVER_PERMISSION_SCOPES,
+  CaregiverSummaryResponseSchema,
   ConnectionsListResponseSchema,
   DailyQuestionTodayResponseSchema,
   EventListResponseSchema,
@@ -7,10 +9,11 @@ import {
   GetSessionResponseSchema,
   InvitationsListResponseSchema,
   OrganizationPlanDTOSchema,
+  SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA,
+  SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
+  VicIntentKindSchema,
 } from "@/contracts";
-import { CaregiverSummaryDTOSchema } from "@/lib/caregiver-types";
 import {
-  buildDemoCaregiverSummary,
   buildDemoOrganizationPlan,
   DEMO_CONNECTIONS,
   DEMO_DAILY_QUESTION,
@@ -29,86 +32,76 @@ import {
   getTimeGreetingIt,
 } from "@/lib/format";
 import {
-  inferObjectiveFromText,
   routeVicMessage,
   VIC_OUT_OF_DOMAIN_REPLY_IT,
 } from "@/lib/vic-intent";
 
-describe("Frontend Core — Strict Domain Router, Event-Centered Discovery, Caregiver Privacy", () => {
+describe("Frontend Core — DEC-20 Minimal Vic Router, Event Discovery, Caregiver Contracts", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("routes activity discovery, event-based new connections, neighbor organization, and maintenance strictly", () => {
-    expect(inferObjectiveFromText("Trova attività vicine a me")).toBe(
-      "discover_activities",
+  it("routes all six VicIntentKind values and canonical socialGoal requests accurately", () => {
+    const activityStarter = routeVicMessage("Trova un'attività per me.");
+    expect(VicIntentKindSchema.parse(activityStarter.intentKind)).toBe(
+      "organize_request",
     );
-    expect(inferObjectiveFromText("Cerca eventi vicino a casa")).toBe(
-      "discover_activities",
-    );
+    expect(activityStarter).toMatchObject({
+      intentKind: "organize_request",
+      objectiveType: "discover_activities",
+      socialGoal: "balanced_activities",
+    });
 
-    // "Fai nuove conoscenze" MUST recommend events organically, NEVER discover_people
-    expect(inferObjectiveFromText("Fai nuove conoscenze")).toBe(
-      "meet_new_people_via_activity",
-    );
-    expect(
-      inferObjectiveFromText("Vorrei conoscere nuove persone tramite un hobby"),
-    ).toBe("meet_new_people_via_activity");
+    const newFriendsStarter = routeVicMessage("Vorrei fare nuove conoscenze.");
+    expect(newFriendsStarter).toMatchObject({
+      intentKind: "organize_request",
+      objectiveType: "discover_activities",
+      socialGoal: "meet_new_people_via_events",
+    });
 
-    expect(inferObjectiveFromText("Organizza con i miei vicini")).toBe(
-      "organize_neighbors_activity",
-    );
-    expect(
-      inferObjectiveFromText("Organizziamo un caffè insieme ai vicini"),
-    ).toBe("organize_neighbors_activity");
+    const groupStarter = routeVicMessage("Organizza qualcosa con i miei amici.");
+    expect(groupStarter).toMatchObject({
+      intentKind: "organize_request",
+      objectiveType: "organize_neighbors_activity",
+    });
 
-    expect(
-      inferObjectiveFromText("Mantieni i contatti con le mie conoscenze"),
-    ).toBe("maintain_relationships");
-  });
-
-  it("handles follow-up refinements, unsupported time-of-day requests, repeat, app help, ambiguity, and out-of-domain safely", () => {
-    // Supported refinements
+    // Contextual refinements
     expect(routeVicMessage("Mostrami un'altra attività", true)).toEqual({
-      kind: "followup_refinement",
+      intentKind: "refine_previous",
       refinement: "another_activity",
     });
     expect(routeVicMessage("Vorrei qualcosa di più tranquillo", true)).toEqual({
-      kind: "followup_refinement",
+      intentKind: "refine_previous",
       refinement: "calmer_or_familiar",
     });
-    expect(routeVicMessage("Nel fine settimana", true)).toEqual({
-      kind: "followup_refinement",
-      refinement: "weekend",
+    expect(routeVicMessage("Ripeti quello che hai detto.", true)).toEqual({
+      intentKind: "refine_previous",
+      repeatLast: true,
     });
 
-    // Unsupported refinement ("Preferirei qualcosa al mattino.")
+    // Unsupported time-of-day refinement stays honest and local
     const morning = routeVicMessage("Preferirei qualcosa al mattino.", true);
-    expect(morning.kind).toBe("unsupported_refinement");
-    if (morning.kind === "unsupported_refinement") {
-      expect(morning.reasonCode).toBe("time_of_day");
+    expect(morning.intentKind).toBe("refine_previous");
+    if (morning.intentKind === "refine_previous") {
+      expect(morning.unsupportedReason).toBe("time_of_day");
     }
 
-    // Repeat last assistant response locally
-    expect(routeVicMessage("Ripeti quello che hai detto.", true)).toEqual({
-      kind: "repeat_last",
-    });
-
-    // Static app help locally
-    expect(routeVicMessage("Come funziona Vicini?", false).kind).toBe(
-      "app_help",
+    // Explain proposals
+    expect(routeVicMessage("Perché questa proposta?", true).intentKind).toBe(
+      "explain_proposals",
     );
-    expect(routeVicMessage("Dove vedo i miei inviti?", false).kind).toBe(
+
+    // Static app help
+    expect(routeVicMessage("Come funziona Vicini?", false).intentKind).toBe(
       "app_help",
     );
 
-    // Ambiguous requests ask clarification instead of defaulting to discover_activities
-    expect(routeVicMessage("Ciao", false).kind).toBe("clarification_needed");
-    expect(routeVicMessage("Dimmi tu", false).kind).toBe(
+    // Ambiguity
+    expect(routeVicMessage("Ciao", false).intentKind).toBe(
       "clarification_needed",
     );
 
-    // Out-of-domain requests NEVER call discover_activities and return exact Italian boundary message
+    // Out-of-domain guard
     for (const phrase of [
       "Che tempo fa domani?",
       "Qual è la capitale della Francia?",
@@ -116,12 +109,36 @@ describe("Frontend Core — Strict Domain Router, Event-Centered Discovery, Care
       "Quanto fa 25 + 4?",
       "Che film danno in TV stasera?",
     ]) {
-      const res = routeVicMessage(phrase, false);
-      expect(res).toEqual({
-        kind: "out_of_domain",
+      expect(routeVicMessage(phrase, false)).toEqual({
+        intentKind: "out_of_domain",
         replyIt: VIC_OUT_OF_DOMAIN_REPLY_IT,
       });
     }
+  });
+
+  it("validates official DEC-20 caregiver summary contracts, 8 scopes, and third-party privacy", () => {
+    expect(CAREGIVER_PERMISSION_SCOPES).toHaveLength(8);
+    expect(() =>
+      CaregiverSummaryResponseSchema.parse(SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE),
+    ).not.toThrow();
+    expect(() =>
+      CaregiverSummaryResponseSchema.parse(
+        SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA,
+      ),
+    ).not.toThrow();
+
+    const serialized = JSON.stringify(SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE);
+    expect(serialized).not.toMatch(/Anna|Giuseppe|Carlo|Lucia/);
+    expect(serialized).not.toContain("organizerDisplayName");
+    expect(serialized).not.toContain("visibleParticipants");
+
+    expect(
+      SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA.sections.recorded_activity_index
+        .status,
+    ).toBe("insufficient_data");
+    expect(
+      SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE.sections.synthetic_location.status,
+    ).toBe("not_shared");
   });
 
   it("validates all synthetic preview fixtures against frozen contracts", () => {
@@ -137,31 +154,6 @@ describe("Frontend Core — Strict Domain Router, Event-Centered Discovery, Care
     expect(() =>
       InvitationsListResponseSchema.parse(DEMO_INVITATIONS),
     ).not.toThrow();
-  });
-
-  it("enforces Caregiver ProtectedSection states, 28-day indicator, and zero third-party/organizer PII", () => {
-    const base = buildDemoCaregiverSummary();
-    expect(() => CaregiverSummaryDTOSchema.parse(base)).not.toThrow();
-
-    const serialized = JSON.stringify(base);
-    expect(serialized).not.toMatch(/Anna|Giuseppe|Carlo|Lucia/);
-    expect(serialized).not.toContain("organizerDisplayName");
-    expect(serialized).not.toContain("visibleParticipants");
-
-    const mixedStates = CaregiverSummaryDTOSchema.parse({
-      ...base,
-      upcomingEvents: { status: "not_shared", reasonIt: "Disattivato" },
-      recordedSocialActivity: {
-        status: "insufficient_data",
-        reasonIt: "Meno di 7 giorni di cronologia",
-      },
-    });
-    expect(mixedStates.upcomingEvents.status).toBe("not_shared");
-    expect(mixedStates.recordedSocialActivity.status).toBe("insufficient_data");
-    if (base.recordedSocialActivity.status === "available") {
-      expect(base.recordedSocialActivity.data.referencePeriodDays).toBe(28);
-      expect(base.recordedSocialActivity.data.confirmedActivitiesCount).toBe(3);
-    }
   });
 
   it("formats Italian greetings, names, initials, and Europe/Rome date tiles deterministically", () => {
@@ -190,6 +182,7 @@ describe("Frontend Core — Strict Domain Router, Event-Centered Discovery, Care
       viciniApi.organize({
         objective: {
           objectiveType: "discover_activities",
+          socialGoal: "meet_new_people_via_events",
           preferredDayGroup: "any",
           strictTimeConstraint: false,
           maxSelections: 2,
@@ -206,11 +199,17 @@ describe("Frontend Core — Strict Domain Router, Event-Centered Discovery, Care
       code: "ENDPOINT_UNAVAILABLE",
       status: 404,
     });
+
+    await expect(viciniApi.getCaregiverGrants()).rejects.toMatchObject({
+      name: "ViciniApiError",
+      code: "ENDPOINT_UNAVAILABLE",
+      status: 404,
+    });
   });
 
   it("preserves real server HTTP 200 deterministic_fallback plans and handles unauthenticated errors cleanly", async () => {
     const serverFallbackPlan = buildDemoOrganizationPlan(
-      "meet_new_people_via_activity",
+      "discover_activities",
       DEMO_EVENTS_DETAILED.map(toEventSummary),
     );
     expect(() =>
@@ -229,7 +228,8 @@ describe("Frontend Core — Strict Domain Router, Event-Centered Discovery, Care
 
     const liveRes = await viciniApi.organize({
       objective: {
-        objectiveType: "meet_new_people_via_activity",
+        objectiveType: "discover_activities",
+        socialGoal: "meet_new_people_via_events",
         preferredDayGroup: "any",
         strictTimeConstraint: false,
         maxSelections: 2,
