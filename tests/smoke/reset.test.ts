@@ -16,7 +16,9 @@ it("resets all demo state and reproduces the same catalog and schedule", async (
     const original = connection.db.select().from(events).orderBy(events.id).all();
     expect(connection.db.select().from(questions).all()).toHaveLength(16);
     seedDemo(connection.db,"2026-12-02");
-    expect(connection.db.select().from(events).all()).toHaveLength(2);
+    expect(original.filter((event) => event.startsAt < "2026-12-02T00:00:00.000Z")).toHaveLength(3);
+    expect(original.filter((event) => event.startsAt >= "2026-12-02T00:00:00.000Z")).toHaveLength(2);
+    expect(connection.db.select().from(events).orderBy(events.id).all()).toEqual(original);
     connection.db.delete(events).run();
     connection.sqlite.close();
     await resetDemoDatabase(path,"2026-12-02");

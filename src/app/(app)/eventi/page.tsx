@@ -168,6 +168,11 @@ export default function EventiPage() {
       );
       await loadEventsData();
     } catch (err) {
+      if (err instanceof ViciniApiError && err.code === "NOT_CONNECTED") {
+        showToast("Questo invito non è più disponibile. Ho aggiornato gli inviti.", "info");
+        await loadEventsData();
+        return;
+      }
       const msg =
         err instanceof ViciniApiError
           ? err.message

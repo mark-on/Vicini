@@ -36,7 +36,9 @@ async function run() {
     res = await fetch(origin + "/api/session").catch(() => undefined);
   }
   assert.equal(res?.status, 200);
-  assert.equal((await res.json()).data.demoPersonas.length, 5);
+  const { demoPersonas } = (await res.json()).data;
+  assert.equal(demoPersonas.filter(({ role }) => role === "senior").length, 5);
+  assert.equal(demoPersonas.filter(({ role }) => role === "caregiver").length, 2);
   async function request(url, status, cookie, body) {
     const response = await fetch(origin+url,{method: body === undefined ? "GET" : "POST", headers: {...(cookie && {cookie}), ...(body !== undefined && {"content-type": "application/json"})}, body: body === undefined ? undefined : JSON.stringify(body)});
     const payload = await response.json();
