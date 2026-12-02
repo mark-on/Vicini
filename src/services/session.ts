@@ -31,6 +31,13 @@ export async function requireSenior() {
   return user;
 }
 
+export async function requireCaregiver() {
+  const user = await activeUser();
+  if (!user) throw new ApiError("UNAUTHENTICATED", "Scegli una persona per continuare.");
+  if (user.role !== "caregiver") throw new ApiError("FORBIDDEN_ROLE", "Questa funzione è riservata ai caregiver autorizzati.");
+  return user;
+}
+
 export async function getSession(): Promise<GetSessionResponse> {
   if (!demoEnabled()) return { activeUser: null, demoMode: false, demoPersonas: [] };
   const people = getDb().select({

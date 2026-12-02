@@ -3,6 +3,7 @@ import { check, index, integer, primaryKey, real, sqliteTable, text, unique } fr
 import type { AccessibilityTag, AgeRange, DayGroup, InterestTag, Neighborhood, NoveltyPreference, PublicVenueId, SocialActivityPace, TimeSlot, UserRole } from "../contracts/taxonomy";
 import type { DailyQuestionDTO } from "../contracts/daily-question";
 import type { ConfirmProposalResponse, PersistableProposalRecord } from "../contracts/planner";
+import type { CaregiverGrantsMap } from "../contracts/caregiver";
 
 export const users = sqliteTable("users", {
   id: text().primaryKey(),
@@ -100,6 +101,21 @@ export const relationships = sqliteTable("social_relationships", {
   check("relationship_pair", sql`${t.pairKey} = min(${t.requesterId}, ${t.addresseeId}) || ':' || max(${t.requesterId}, ${t.addresseeId})`),
   index("relationships_requester").on(t.requesterId, t.status),
   index("relationships_addressee").on(t.addresseeId, t.status),
+]);
+
+export const caregiverRelationships = sqliteTable("caregiver_relationships", {
+  id: text().primaryKey(),
+  seniorUserId: text().notNull().references(() => users.id, { onDelete: "cascade" }),
+  caregiverUserId: text().notNull().references(() => users.id, { onDelete: "cascade" }),
+  relationshipLabelIt: text().notNull(),
+  status: text({ enum: ["active", "revoked"] }).notNull(),
+  grants: text({ mode: "json" }).$type<CaregiverGrantsMap>().notNull(),
+  updatedAt: text().notNull(),
+  revokedAt: text(),
+}, (t) => [
+  check("caregiver_relationship_distinct", sql`${t.seniorUserId} <> ${t.caregiverUserId}`),
+  unique().on(t.seniorUserId, t.caregiverUserId),
+  index("caregiver_relationship_caregiver").on(t.caregiverUserId, t.status),
 ]);
 
 export const interests = sqliteTable("user_interests", {
