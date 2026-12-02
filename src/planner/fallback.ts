@@ -11,6 +11,7 @@ import {
   getEffectiveMaxSelections,
   getEffectiveNoveltyPreference,
   isHobbyExplorationObjective,
+  isOptionCompatibleWithObjective,
   isSocialExpansionObjective,
 } from "./coherenceMatrix";
 
@@ -263,8 +264,9 @@ export function deterministicFallbackOrganizer(
 
   const eventOptions = plannerContext.feasibleOptions.filter(
     (opt) =>
-      opt.optionType === "existing_event" ||
-      opt.optionType === "neighbor_activity_bundle",
+      (opt.optionType === "existing_event" ||
+        opt.optionType === "neighbor_activity_bundle") &&
+      isOptionCompatibleWithObjective(opt, plannerContext),
   );
 
   const sorted = [...eventOptions].sort((a, b) => {

@@ -1,10 +1,14 @@
-import type {
-  CandidateOption,
-  EvidenceFactCode,
-  EvidenceItemDTO,
-  LLMDecisionDTO,
-  LLMDecisionSelection,
-  PlannerContextDTO,
+import {
+  BALANCE_GOAL_CODES,
+  OVERRIDE_TOP_RANK_REASONS,
+  type BalanceGoalCode,
+  type CandidateOption,
+  type EvidenceFactCode,
+  type EvidenceItemDTO,
+  type LLMDecisionDTO,
+  type LLMDecisionSelection,
+  type OverrideTopRankReason,
+  type PlannerContextDTO,
 } from "@/contracts";
 
 export interface CoherenceCheckResult {
@@ -39,6 +43,62 @@ export function isHobbyExplorationObjective(
     plannerContext.objective.objectiveType === "discover_activities" &&
     plannerContext.objective.socialGoal === "explore_hobbies"
   );
+}
+
+/**
+ * Checks whether a feasible option obeys the user's explicit objective type
+ * and strict day-group constraint without substituting an incompatible flow.
+ */
+export function isOptionCompatibleWithObjective(
+  option: CandidateOption,
+  plannerContext: PlannerContextDTO,
+): boolean {
+  const { objective } = plannerContext;
+
+  if (
+    objective.strictTimeConstraint &&
+    objective.preferredDayGroup !== "any" &&
+    !option.timeWindowCode.startsWith(objective.preferredDayGroup)
+  ) {
+    return false;
+  }
+
+  switch (objective.objectiveType) {
+    case "organize_neighbors_activity":
+      return option.optionType === "neighbor_activity_bundle";
+    case "discover_activities":
+    case "meet_new_people_via_activity":
+      return option.optionType === "existing_event";
+    case "maintain_relationships":
+      return (
+        option.optionType === "neighbor_activity_bundle" ||
+        (option.optionType === "existing_event" &&
+          hasFact(
+            option.evidence,
+            "FAMILIAR_FACE_PRESENT",
+            "RELATIONSHIP_MAINTENANCE_DUE",
+          ))
+      );
+  }
+}
+
+/**
+ * Checks whether selecting an option respects explicit 'familiar' user autonomy
+ * when familiar alternatives are available.
+ */
+export function isOptionAutonomyPermitted(
+  option: CandidateOption,
+  plannerContext: PlannerContextDTO,
+  eligibleOptions: readonly CandidateOption[] = plannerContext.feasibleOptions,
+): boolean {
+  const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
+  if (effectiveNovelty !== "familiar" || option.noveltyBucket !== "stretch") {
+    return true;
+  }
+  const hasFamiliarAlternative = eligibleOptions.some(
+    (opt) => opt.noveltyBucket === "familiar",
+  );
+  return !(hasFamiliarAlternative && option.engineRank > 1);
 }
 
 export function getEffectiveMaxSelections(
@@ -344,4 +404,202 @@ export function checkOverallBalanceGoalCoherence(
   }
 
   return { valid: true };
+}
+
+/**
+ * Enforces objective-specific fidelity across validated selections so the LLM
+ * cannot silently ignore an explicit user social goal or strict day constraint
+ * when compatible live-valid options exist.
+ */
+export function checkObjectiveFidelityCoherence(
+  resolvedSelections: ReadonlyArray<{
+    option: CandidateOption;
+    selection: LLMDecisionSelection;
+  }>,
+  eligibleOptions: readonly CandidateOption[],
+  plannerContext: PlannerContextDTO,
+): CoherenceCheckResult {
+  const { objective } = plannerContext;
+
+  for (const { option, selection } of resolvedSelections) {
+    if (
+      objective.strictTimeConstraint &&
+      objective.preferredDayGroup !== "any" &&
+      !option.timeWindowCode.startsWith(objective.preferredDayGroup)
+    ) {
+      return {
+        valid: false,
+        code: "OBJECTIVE_TIME_CONSTRAINT_VIOLATION",
+        message: `Option '${option.optionToken}' (${option.timeWindowCode}) violates strict preferredDayGroup '${objective.preferredDayGroup}'.`,
+      };
+    }
+
+    if (!isOptionCompatibleWithObjective(option, plannerContext)) {
+      return {
+        valid: false,
+        code: "OBJECTIVE_OPTION_TYPE_MISMATCH",
+        message: `Option '${option.optionToken}' (${option.optionType}) is incompatible with objectiveType '${objective.objectiveType}'.`,
+      };
+    }
+
+    if (
+      (objective.objectiveType === "maintain_relationships" ||
+        objective.objectiveType === "organize_neighbors_activity") &&
+      selection.balanceGoal !== "MAINTAIN_RELATIONSHIPS" &&
+      selection.balanceGoal !== "GROUP_HARMONY"
+    ) {
+      return {
+        valid: false,
+        code: "OBJECTIVE_FIDELITY_RELATIONSHIP_MISMATCH",
+        message: `Objective '${objective.objectiveType}' requires MAINTAIN_RELATIONSHIPS or GROUP_HARMONY (got '${selection.balanceGoal}').`,
+      };
+    }
+  }
+
+  const autonomyEligible = eligibleOptions.filter(
+    (opt) =>
+      isOptionCompatibleWithObjective(opt, plannerContext) &&
+      isOptionAutonomyPermitted(opt, plannerContext, eligibleOptions),
+  );
+
+  if (isSocialExpansionObjective(plannerContext)) {
+    const hasExpandOption = autonomyEligible.some(
+      (opt) =>
+        opt.optionType === "existing_event" &&
+        hasFact(
+          opt.evidence,
+          "NEW_PEOPLE_OPPORTUNITY",
+          "MUTUAL_CONNECTION_BRIDGE",
+        ),
+    );
+    if (
+      hasExpandOption &&
+      !resolvedSelections.some(
+        (s) => s.selection.balanceGoal === "EXPAND_SOCIAL_CIRCLE",
+      )
+    ) {
+      return {
+        valid: false,
+        code: "OBJECTIVE_FIDELITY_SOCIAL_EXPANSION_MISSED",
+        message:
+          "Social expansion objective requires at least one EXPAND_SOCIAL_CIRCLE selection when compatible new-people event options exist.",
+      };
+    }
+  }
+
+  const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
+  if (
+    isHobbyExplorationObjective(plannerContext) &&
+    effectiveNovelty !== "familiar"
+  ) {
+    const hasHobbyOption = autonomyEligible.some(
+      (opt) =>
+        opt.optionType === "existing_event" &&
+        (opt.noveltyBucket === "stretch" ||
+          hasFact(
+            opt.evidence,
+            "DAILY_QUESTION_ALIGNMENT",
+            "GENTLE_AFFINITY_BRIDGE",
+          )),
+    );
+    if (
+      hasHobbyOption &&
+      !resolvedSelections.some(
+        (s) => s.selection.balanceGoal === "GENTLE_NOVELTY",
+      )
+    ) {
+      return {
+        valid: false,
+        code: "OBJECTIVE_FIDELITY_HOBBY_EXPLORATION_MISSED",
+        message:
+          "Hobby exploration objective requires at least one GENTLE_NOVELTY selection when compatible novelty/hobby options exist.",
+      };
+    }
+  }
+
+  return { valid: true };
+}
+
+export interface ContextFeasibleEnums {
+  optionTokens: string[];
+  evidenceIds: string[];
+  balanceGoals: BalanceGoalCode[];
+  overrideReasons: OverrideTopRankReason[];
+}
+
+/**
+ * Computes the exact closed-world JSON Schema enums legally satisfiable by
+ * the current PlannerContextDTO under the Layer 4 Coherence Matrix and
+ * user-autonomy/objective rules.
+ */
+export function getContextFeasibleEnums(
+  plannerContext: PlannerContextDTO,
+): ContextFeasibleEnums {
+  const compatibleOptions = plannerContext.feasibleOptions.filter(
+    (opt) =>
+      isOptionCompatibleWithObjective(opt, plannerContext) &&
+      isOptionAutonomyPermitted(opt, plannerContext),
+  );
+  const effectiveOptions =
+    compatibleOptions.length > 0
+      ? compatibleOptions
+      : plannerContext.feasibleOptions;
+
+  const optionTokens = effectiveOptions.map((opt) => opt.optionToken);
+  const evidenceIds = Array.from(
+    new Set(
+      effectiveOptions.flatMap((opt) => opt.evidence.map((ev) => ev.evidenceId)),
+    ),
+  );
+
+  const isRelationshipObjective =
+    plannerContext.objective.objectiveType === "maintain_relationships" ||
+    plannerContext.objective.objectiveType === "organize_neighbors_activity";
+
+  const candidateGoals = isRelationshipObjective
+    ? (["MAINTAIN_RELATIONSHIPS", "GROUP_HARMONY"] as const)
+    : BALANCE_GOAL_CODES;
+
+  const validGoals = candidateGoals.filter((goal) =>
+    effectiveOptions.some((opt) =>
+      checkBalanceGoalCoherence(
+        {
+          optionToken: opt.optionToken,
+          citedEvidenceIds: opt.evidence.slice(0, 3).map((e) => e.evidenceId),
+          balanceGoal: goal,
+          overrideTopRankReason: "NONE_TOP_RANK",
+        },
+        opt,
+        opt.evidence,
+        plannerContext,
+      ).valid,
+    ),
+  );
+
+  const validOverrides = OVERRIDE_TOP_RANK_REASONS.filter((reason) =>
+    effectiveOptions.some((opt) =>
+      checkOverrideTopRankCoherence(
+        {
+          optionToken: opt.optionToken,
+          citedEvidenceIds: opt.evidence.slice(0, 3).map((e) => e.evidenceId),
+          balanceGoal: validGoals[0] ?? "COMFORT_AND_FAMILIARITY",
+          overrideTopRankReason: reason,
+        },
+        opt,
+        opt.evidence,
+        plannerContext,
+      ).valid,
+    ),
+  );
+
+  return {
+    optionTokens,
+    evidenceIds,
+    balanceGoals:
+      validGoals.length > 0 ? [...validGoals] : [...BALANCE_GOAL_CODES],
+    overrideReasons:
+      validOverrides.length > 0
+        ? [...validOverrides]
+        : [...OVERRIDE_TOP_RANK_REASONS],
+  };
 }
