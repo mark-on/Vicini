@@ -3,6 +3,7 @@ import {
   API_ERROR_CODES,
   API_ERROR_HTTP_STATUS,
   ApiErrorEnvelopeSchema,
+  CandidateOptionSchema,
   CAREGIVER_DEFAULT_GRANTS,
   CAREGIVER_PERMISSION_SCOPES,
   CaregiverActivityItemDTOSchema,
@@ -19,9 +20,6 @@ import {
   DailyQuestionAnswerRequestSchema,
   DailyQuestionAnswerResponseSchema,
   DailyQuestionTodayResponseSchema,
-  DiscoverablePeopleApiEnvelopeSchema,
-  DiscoverablePeopleQuerySchema,
-  DiscoverablePeopleResponseSchema,
   errorEnvelope,
   EventDetailDTOSchema,
   EventListQuerySchema,
@@ -32,10 +30,12 @@ import {
   getPublicVenueById,
   GetProfileResponseSchema,
   GetSessionResponseSchema,
+  HydratedProposalDTOSchema,
   InterestOverrideRequestSchema,
   InvitationsListResponseSchema,
   LLMDecisionDTOSchema,
   MODULE_RESPONSIBILITIES,
+  OBJECTIVE_TYPES,
   okEnvelope,
   OrganizationPlanDTOSchema,
   OrganizeRequestDTOSchema,
@@ -50,16 +50,18 @@ import {
   RECORDED_ACTIVITY_MIN_DISTINCT_DAYS,
   RECORDED_ACTIVITY_TIMEZONE,
   RECORDED_ACTIVITY_WINDOW_DAYS,
+  RequestConnectionRequestSchema,
+  RequestConnectionResponseSchema,
   RespondInvitationRequestSchema,
   RespondInvitationResponseSchema,
   ServerHydrationTargetSchema,
   ServerPlanningEnvelopeSchema,
+  SOCIAL_DISCOVERY_GOALS,
   SwitchSessionRequestSchema,
   SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA,
   SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
   SYNTHETIC_CONFIRM_PROPOSAL_BODY,
   SYNTHETIC_CONFIRM_PROPOSAL_REQUEST,
-  SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CONNECTION,
   SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CREATE_INVITE,
   SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_JOIN,
   SYNTHETIC_CONNECTIONS_RESPONSE,
@@ -67,7 +69,6 @@ import {
   SYNTHETIC_DAILY_QUESTION_ANSWER_REQUEST,
   SYNTHETIC_DAILY_QUESTION_ANSWER_RESPONSE,
   SYNTHETIC_DAILY_QUESTION_TODAY,
-  SYNTHETIC_DISCOVERABLE_PEOPLE_RESPONSE,
   SYNTHETIC_EVENT_DETAIL,
   SYNTHETIC_EVENT_LIST_RESPONSE,
   SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE,
@@ -79,6 +80,7 @@ import {
   SYNTHETIC_ORGANIZATION_PLAN_NEIGHBORS,
   SYNTHETIC_ORGANIZATION_PLAN_READY,
   SYNTHETIC_ORGANIZE_REQUEST,
+  SYNTHETIC_ORGANIZE_REQUEST_SOCIAL_EXPANSION,
   SYNTHETIC_PARTICIPATION_RESPONSE,
   SYNTHETIC_PERSISTABLE_PROPOSAL_JOIN,
   SYNTHETIC_PERSISTABLE_PROPOSAL_NEIGHBOR_DRAFT,
@@ -88,6 +90,8 @@ import {
   SYNTHETIC_RESPOND_INVITATION_RESPONSE,
   SYNTHETIC_SERVER_PLANNING_ENVELOPE,
   SYNTHETIC_SESSION_RESPONSE,
+  VIC_INTENT_KINDS,
+  VicIntentKindSchema,
   SYNTHETIC_SWITCH_SESSION_REQUEST,
   SYNTHETIC_UPDATE_CAREGIVER_GRANTS_REQUEST,
   SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE,
@@ -379,11 +383,6 @@ describe("Shared Contracts & Synthetic Examples", () => {
         idempotentReplay: true,
       }).idempotentReplay,
     ).toBe(true);
-    expect(
-      ConfirmProposalResponseSchema.parse(
-        SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CONNECTION,
-      ),
-    ).toEqual(SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CONNECTION);
     const createInviteParsed = ConfirmProposalResponseSchema.parse(
       SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CREATE_INVITE,
     );
@@ -664,37 +663,97 @@ describe("Shared Contracts & Synthetic Examples", () => {
     }
   });
 
-  it("validates Mode A manual people discovery contracts (GET /api/users/discoverable)", () => {
-    expect(DiscoverablePeopleQuerySchema.parse({})).toEqual({});
+  it("enforces event-centered social discovery (retires discover_people / discoverable_person) and validates socialGoal and Vic intent kinds", () => {
+    expect(OBJECTIVE_TYPES).not.toContain("discover_people");
+    expect(SOCIAL_DISCOVERY_GOALS).toEqual([
+      "balanced_activities",
+      "explore_hobbies",
+      "meet_new_people_via_events",
+    ]);
+
     expect(
-      DiscoverablePeopleQuerySchema.parse({
-        neighborhood: "brera",
-        interest: "laboratorio_creativo",
-        q: "Carlo",
-      }),
-    ).toEqual({
-      neighborhood: "brera",
-      interest: "laboratorio_creativo",
-      q: "Carlo",
-    });
+      OrganizeRequestDTOSchema.parse(
+        SYNTHETIC_ORGANIZE_REQUEST_SOCIAL_EXPANSION,
+      ),
+    ).toEqual(SYNTHETIC_ORGANIZE_REQUEST_SOCIAL_EXPANSION);
+
+    // Retired person-discovery objective must be rejected, never silently reinterpreted
     expect(
-      DiscoverablePeopleQuerySchema.safeParse({
-        includePrivate: true,
+      OrganizeRequestDTOSchema.safeParse({
+        objective: {
+          objectiveType: "discover_people",
+          maxSelections: 2,
+        },
+      }).success,
+    ).toBe(false);
+
+    // Retired discoverable_person candidates/targets/proposals must be rejected
+    expect(
+      CandidateOptionSchema.safeParse({
+        optionToken: "opt_1",
+        optionType: "discoverable_person",
+        noveltyBucket: "stretch",
+        engineScore: 0.7,
+        engineRank: 1,
+        zoneProximity: "same_zone",
+        evidence: [
+          {
+            evidenceId: "ev_01",
+            factCode: "NEW_PEOPLE_OPPORTUNITY",
+            factDetail: { newPeopleCount: 1 },
+          },
+        ],
+        optionSignals: {},
       }).success,
     ).toBe(false);
 
     expect(
-      DiscoverablePeopleResponseSchema.parse(
-        SYNTHETIC_DISCOVERABLE_PEOPLE_RESPONSE,
-      ),
-    ).toEqual(SYNTHETIC_DISCOVERABLE_PEOPLE_RESPONSE);
-    expect(DiscoverablePeopleResponseSchema.parse({ people: [] })).toEqual({
-      people: [],
-    });
+      ServerHydrationTargetSchema.safeParse({
+        targetType: "discoverable_person",
+        targetUserId: "usr_carlo",
+        person: {},
+      }).success,
+    ).toBe(false);
 
-    const envelope = okEnvelope(SYNTHETIC_DISCOVERABLE_PEOPLE_RESPONSE);
-    expect(DiscoverablePeopleApiEnvelopeSchema.parse(envelope)).toEqual(
-      envelope,
-    );
+    expect(
+      HydratedProposalDTOSchema.safeParse({
+        proposalId: "prop_person_01",
+        proposalType: "discoverable_person",
+        requiresConfirmationAction: "request_connection",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      ConfirmProposalResponseSchema.safeParse({
+        proposalId: "prop_person_01",
+        action: "request_connection",
+        status: "confirmed",
+        confirmedAt: "2026-12-02T10:04:00Z",
+        idempotentReplay: false,
+        connectionRequest: {
+          relationshipId: "rel_maria_carlo",
+          targetUserId: "usr_carlo",
+          status: "pending",
+        },
+      }).success,
+    ).toBe(false);
+
+    // Explicit Mode A connection management remains valid
+    expect(
+      RequestConnectionRequestSchema.parse({ targetUserId: "usr_carlo" }),
+    ).toEqual({ targetUserId: "usr_carlo" });
+    expect(
+      RequestConnectionResponseSchema.parse({
+        relationshipId: "rel_maria_carlo",
+        targetUserId: "usr_carlo",
+        status: "pending",
+      }).status,
+    ).toBe("pending");
+
+    // Vic closed-world conversational & domain-restriction intent kinds
+    for (const kind of VIC_INTENT_KINDS) {
+      expect(VicIntentKindSchema.parse(kind)).toBe(kind);
+    }
+    expect(VicIntentKindSchema.safeParse("general_chat").success).toBe(false);
   });
 });
