@@ -91,8 +91,8 @@ export const MODULE_RESPONSIBILITIES: readonly ModuleResponsibility[] = [
     ],
     responsibilities: [
       "Server-validated HTTP-only vicini_session cookie auth and role/ownership guards.",
-      "Transactional System A services (Profile, Overrides, Daily Question lifecycle, Events & Map filters, Join/Leave, Invitations, Connections).",
-      "Execution-time revalidation inside BEGIN IMMEDIATE transactions on POST /api/events, /join, /leave, /invitations/:id/respond.",
+      "Transactional System A services (Profile, Overrides, Daily Question lifecycle, Events & Map filters with server-side venueId resolution, Join/Leave, Invitations, Connections).",
+      "PlannerProposalService implementation: non-binding proposal snapshot persistence and atomic transactional/idempotent execution-time revalidation inside BEGIN IMMEDIATE transactions.",
     ],
     allowedDependencies: ["src/contracts/**", "src/db/**", "src/domain/**"],
     forbiddenFrom: [
@@ -109,15 +109,21 @@ export const MODULE_RESPONSIBILITIES: readonly ModuleResponsibility[] = [
       "src/planner/llmClient.ts",
       "src/planner/promptBuilder.ts",
       "src/app/api/planner/organize/route.ts",
+      "src/app/api/planner/proposals/[proposalId]/confirm/route.ts",
     ],
     responsibilities: [
-      "Receive strictly minimized, pseudonymized PlannerContextDTO (zero PII, zero DB IDs, zero GPS coordinates).",
+      "Receive strictly minimized, pseudonymized PlannerContextDTO (zero PII, zero DB IDs, zero GPS coordinates) and invoke the single configured server-side runtime LLM API.",
       "Compare Engine-verified feasible alternatives against UserSocialObjective and SocialDecisionPrinciples and return closed-world LLMDecisionDTO.",
-      "Wire POST /api/planner/organize calling Developer 2's read-only buildPlanningEnvelope.",
+      "Wire POST /api/planner/organize (calling Developer 2's read-only buildPlanningEnvelope and non-binding savePendingProposals) and POST /api/planner/proposals/:proposalId/confirm (thin auth + Zod wrapper delegating to Developer 2's transactional confirmProposal).",
     ],
-    allowedDependencies: ["src/contracts/**", "src/planner/**", "src/engine/** (read-only)"],
+    allowedDependencies: [
+      "src/contracts/**",
+      "src/planner/**",
+      "src/engine/** (read-only)",
+      "PlannerProposalService (from Layer 2)",
+    ],
     forbiddenFrom: [
-      "Direct DB access or any DB writes.",
+      "Direct DB access or any direct domain writes (LLM has zero mutation authority).",
       "Overriding hard constraints or emitting free-form factual prose or self-assessed confidence.",
     ],
   },
@@ -166,7 +172,7 @@ export const MODULE_RESPONSIBILITIES: readonly ModuleResponsibility[] = [
     owner: "developer_2_codex",
     ownedPaths: ["src/db/**", "drizzle.config.ts", "scripts/seed.ts", "scripts/demo-reset.ts", "tests/smoke/**"],
     responsibilities: [
-      "SQLite + Drizzle schema (11 P0 tables including public venue coordinates), repositories, BEGIN IMMEDIATE transactions, and uniqueness constraints (pairKey, (userId, scheduledDate)).",
+      "SQLite + Drizzle schema (11 P0 domain tables + planner_proposals non-binding snapshot/idempotency ledger, with canonical public venueId and server-resolved coordinates), repositories, BEGIN IMMEDIATE transactions, and uniqueness constraints (pairKey, (userId, scheduledDate)).",
       "Deterministic Italian synthetic seed and demo reset scripts.",
     ],
     allowedDependencies: ["src/contracts/**", "drizzle-orm", "better-sqlite3"],

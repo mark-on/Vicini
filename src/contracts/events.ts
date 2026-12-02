@@ -6,6 +6,7 @@ import {
   NeighborhoodSchema,
   PublicLatitudeSchema,
   PublicLongitudeSchema,
+  PublicVenueIdSchema,
 } from "./taxonomy";
 
 export const EVENT_VIEWER_STATUSES = [
@@ -43,6 +44,7 @@ export const EventSummaryDTOSchema = z
     title: z.string().min(4).max(100),
     categoryTag: InterestTagSchema,
     secondaryTags: z.array(InterestTagSchema).max(2),
+    venueId: PublicVenueIdSchema,
     neighborhood: NeighborhoodSchema,
     venueName: z.string().min(3).max(120),
     locationLabel: z.string().min(3).max(140),
@@ -175,23 +177,25 @@ export type EventDetailResponse = z.infer<typeof EventDetailResponseSchema>;
 
 const MAX_EVENT_DURATION_MS = 12 * 60 * 60 * 1000;
 
+/**
+ * Mode A manual event creation payload.
+ * Clients select a canonical public `venueId` ONLY; the server resolves
+ * `neighborhood`, `venueName`, `locationLabel`, `publicLatitude`, and
+ * `publicLongitude` authoritatively and rejects unknown or unauthorized venues
+ * as well as any client-supplied coordinate or address fields.
+ */
 export const CreateEventRequestSchema = z
   .object({
     title: z.string().trim().min(4).max(100),
     description: z.string().trim().min(10).max(800),
     categoryTag: InterestTagSchema,
     secondaryTags: z.array(InterestTagSchema).max(2).optional().default([]),
-    neighborhood: NeighborhoodSchema,
-    venueName: z.string().trim().min(3).max(120),
-    locationLabel: z.string().trim().min(3).max(140),
-    publicLatitude: PublicLatitudeSchema.optional(),
-    publicLongitude: PublicLongitudeSchema.optional(),
+    venueId: PublicVenueIdSchema,
     startsAt: IsoTimestampSchema,
     endsAt: IsoTimestampSchema,
     maxParticipants: z.number().int().min(2).max(50),
     accessibilityTags: z.array(AccessibilityTagSchema),
     inviteConnectionIds: z.array(z.string().min(1)).max(20).optional(),
-    sourceStateFingerprint: z.string().min(1).optional(),
   })
   .strict()
   .superRefine((val, ctx) => {
@@ -208,16 +212,6 @@ export const CreateEventRequestSchema = z
         code: "custom",
         path: ["endsAt"],
         message: "La durata massima di un evento è di 12 ore.",
-      });
-    }
-    const hasLat = val.publicLatitude !== undefined;
-    const hasLng = val.publicLongitude !== undefined;
-    if (hasLat !== hasLng) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["publicLatitude"],
-        message:
-          "Indica sia la latitudine sia la longitudine del luogo pubblico, oppure lascia entrambi vuoti.",
       });
     }
   });

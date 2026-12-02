@@ -17,23 +17,25 @@ Every HTTP endpoint under `/api/*` returns a uniform JSON envelope:
 
 | HTTP Status | `ErrorCode` | When Returned |
 | --- | --- | --- |
-| `400` | `VALIDATION_ERROR` | Malformed body, invalid enum/date/coordinates/`bbox`, out-of-range integer, unknown fields, or invalid `selectedOptionId`. |
+| `400` | `VALIDATION_ERROR` | Malformed body, invalid enum/date/coordinates/`bbox`, out-of-range integer, unknown fields (including client-supplied coordinates/addresses on event creation or targets on confirmation), or invalid `selectedOptionId`. |
+| `400` | `INVALID_VENUE` | Unknown or unauthorized canonical public `venueId` during event creation or proposal confirmation. |
 | `401` | `UNAUTHENTICATED` | Missing or invalid server-side `vicini_session` cookie on any protected route. |
 | `403` | `FORBIDDEN_ROLE` | Caregiver attempting a senior-only route (or senior attempting a caregiver-only route). |
-| `403` | `FORBIDDEN_OWNERSHIP` | Acting user attempting to mutate or respond to another user's private resource/invitation. |
+| `403` | `FORBIDDEN_OWNERSHIP` | Acting user attempting to mutate, confirm, or respond to another user's private resource, proposal, or invitation. |
 | `403` | `NOT_CONNECTED` | Attempting to invite or group-plan with a user who does not hold an `accepted` connection. |
 | `403` | `TARGET_NOT_DISCOVERABLE` | Attempting to request a connection with a user whose `discoverable` flag is `false`. |
 | `403` | `CAREGIVER_PERMISSION_REVOKED` | Caregiver querying a revoked relationship or ungranted scope (P1). |
-| `404` | `RESOURCE_NOT_FOUND` | Unknown user, event, question, invitation, or relationship ID. |
+| `404` | `RESOURCE_NOT_FOUND` | Unknown user, event, proposal, question, invitation, or relationship ID. |
 | `409` | `EVENT_FULL` | Transactional capacity check failed (`joinedCount >= maxParticipants`). |
 | `409` | `ALREADY_JOINED` | User is already `joined` to the target event. |
 | `409` | `NOT_PARTICIPATING` | User attempts to leave an event they are not currently `joined` to. |
 | `409` | `ORGANIZER_CANNOT_LEAVE` | Event organizer attempts to leave without cancelling. |
-| `409` | `EVENT_ALREADY_STARTED` | Attempting to join, leave, or accept an invitation for an event whose `startsAt <= now`. |
+| `409` | `EVENT_ALREADY_STARTED` | Attempting to join, leave, confirm, or accept an invitation for an event whose `startsAt <= now`. |
 | `409` | `ALREADY_ANSWERED_TODAY` | Conflicting same-day Daily Question submission when `allowRevision` is omitted or `false`. |
 | `409` | `PAST_DATE_IMMUTABLE` | Attempting to revise a Daily Question from a prior calendar day. |
 | `409` | `RELATIONSHIP_EXISTS` | Duplicate `pairKey` already exists in `social_relationships`. |
-| `409` | `PROPOSAL_STALE` | Confirming an `OrganizationPlanDTO` whose `proposalExpiresAt` elapsed or whose underlying capacity/consent changed since `stateFingerprint`. |
+| `409` | `PROPOSAL_EXPIRED` | Confirming a pending proposal whose `expiresAt` has elapsed. |
+| `409` | `PROPOSAL_STALE` | Confirming a proposal whose optional `stateFingerprint` does not match the persisted proposal version, or whose live permissions, consent, availability, accessibility, timing, or capacity changed in the database. |
 | `500` | `INTERNAL_ERROR` | Unexpected server error (never leaks stack traces or PII to UI). |
 
 ---
@@ -132,7 +134,7 @@ Every `EvidenceItemDTO` consists of `{ evidenceId, factCode, factDetail }` where
 | `expiresAt` | ISO-8601 UTC | Proposal staleness expiry (`createdAt + 15 minutes`). |
 | `stateFingerprint` | SHA-256 hex digest | Deterministic fingerprint of candidate live capacities, start times, consent flags, and user preference revision. |
 | `plannerContext` | `PlannerContextDTO` | The ONLY sub-object permitted to leave the server. |
-| `pseudonymMap` | Map `optionToken -> ServerHydrationTarget` | Holds real DB `eventId`, `targetUserId`, authorized `suggestedParticipants[]`, public `venueName`, `locationLabel`, `publicLatitude`, `publicLongitude`, concrete ISO `startsAt`/`endsAt`, and full server-owned `EvidenceItemDTO` lookup table. |
+| `pseudonymMap` | Map `optionToken -> ServerHydrationTarget` | Holds real DB `eventId`, `targetUserId`, authorized `suggestedParticipants[]`, canonical `venueId`, server-resolved public `venueName`, `locationLabel`, `publicLatitude`, `publicLongitude`, concrete ISO `startsAt`/`endsAt`, `timeWindowCode`, server-only `participantRevalidationSnapshots[]`, and full server-owned `EvidenceItemDTO` lookup table. |
 
 ### 2.8 `LLMDecisionDTO` (Stage 2 — Strict Closed-World Output From LLM OR Fallback)
 
@@ -162,7 +164,29 @@ Every `EvidenceItemDTO` consists of `{ evidenceId, factCode, factDetail }` where
 | `proposalExpiresAt` | ISO-8601 UTC | Yes | Client staleness hint (`generatedAt + 15 min`). |
 | `stateFingerprint` | String | Yes | Token forwarded on confirmation for staleness verification. |
 | `overallStrategyIt` | Plain Italian string | Yes | Rendered deterministically by Layer 4 templates from `overallBalanceGoal` (or calm empty-state template). |
-| `proposals` | Array of `HydratedProposalDTO` (`0..maxSelections`) | Yes | Each proposal carries `proposalId`, `proposalType` (`existing_event` \| `discoverable_person` \| `neighbor_activity_draft`), `engineRank`, `noveltyBucket`, `balanceGoal`, `overrideTopRankReason`, `reasonsIt[]` (server-rendered from `citedEvidenceIds`), `requiresConfirmationAction` (`join_event` \| `request_connection` \| `create_and_invite_event`), and strictly ONE hydrated authorized payload (`event` [`EventSummaryDTO`, including public map coordinates], `person` [`DiscoverablePersonDTO`], or `activityDraft` with `title`, `description`, `categoryTag`, `neighborhood`, `venueName`, `locationLabel`, `publicLatitude`, `publicLongitude`, `startsAt`, `endsAt`, `maxParticipants`, `accessibilityTags`, `suggestedParticipants[]`, `availabilitySummaryIt`). |
+| `proposals` | Array of `HydratedProposalDTO` (`0..maxSelections`) | Yes | Each proposal carries `proposalId`, `proposalType` (`existing_event` \| `discoverable_person` \| `neighbor_activity_draft`), `engineRank`, `noveltyBucket`, `balanceGoal`, `overrideTopRankReason`, `reasonsIt[]` (server-rendered from `citedEvidenceIds`), `requiresConfirmationAction` (`join_event` \| `request_connection` \| `create_and_invite_event`), and strictly ONE hydrated authorized payload (`event` [`EventSummaryDTO`, including canonical `venueId` and server-resolved public map coordinates], `person` [`DiscoverablePersonDTO`], or `activityDraft` with `title`, `description`, `categoryTag`, `venueId`, `neighborhood`, `venueName`, `locationLabel`, `publicLatitude`, `publicLongitude`, `startsAt`, `endsAt`, `maxParticipants`, `accessibilityTags`, `suggestedParticipants[]`, `availabilitySummaryIt`). |
+
+### 2.10 Stage 4 — Explicit AI Proposal Confirmation & Persistence Contracts (`POST /api/planner/proposals/:proposalId/confirm`)
+
+Vicini preserves all three social expansion strategies (**maintaining existing relationships**, **discovering new people through existing interests**, and **discovering compatible new hobbies and social opportunities**). Direct group invitations remain restricted to `accepted` connections for P0, while public event discovery and independent connection requests remain available.
+
+To ensure authoritative server-side resolution, user-bound ownership, expiration enforcement, execution-time revalidation, and atomic idempotency while preserving **zero LLM mutation authority**:
+
+- **`ConfirmProposalBody`** (`POST /api/planner/proposals/:proposalId/confirm` JSON body): `{ stateFingerprint?: string }` (strict — rejects any client-supplied event, target user, venue, coordinate, or invitee overrides). When supplied, `stateFingerprint` compares the proposal version presented to the user against the persisted proposal version (`409 PROPOSAL_STALE` on mismatch).
+- **`ConfirmProposalRequest`** (service input): `{ proposalId: string, stateFingerprint?: string }`.
+- **`ConfirmProposalResponse`** (uniform `200 OK`, discriminated on `action`):
+  - Common fields: `proposalId`, `status: "confirmed"`, `confirmedAt` (ISO-8601 UTC), `idempotentReplay` (boolean).
+  - `action: "join_event"` → `participation: EventParticipationResponse`.
+  - `action: "request_connection"` → `connectionRequest: RequestConnectionResponse` (`status: "pending"`; target accepts independently).
+  - `action: "create_and_invite_event"` → `createdEvent: CreateEventResponse` (organizer joined only) + `invitations: EventInvitationDTO[]` (all created with `status: "pending"`; invitees independently accept/decline via `POST /api/invitations/:id/respond`).
+- **`PersistableProposalRecord` & `PlannerProposalService`** (implemented by Developer 2 in `src/services/**` + `src/db/**`, invoked by Developer 1's planner HTTP routes):
+  - `savePendingProposals(records)`: called by `POST /api/planner/organize` after Layer 4 hydration to store non-binding TTL snapshots in `planner_proposals` bound to `ownerUserId` (zero mutations to domain tables `events`, `event_participations`, `event_invitations`, or `social_relationships`).
+  - `confirmProposal(sessionUserId, request)`: runs inside a single `BEGIN IMMEDIATE` transaction enforcing:
+    1. Proposal existence (`404 RESOURCE_NOT_FOUND`) and ownership (`proposal.ownerUserId === sessionUserId`, else `403 FORBIDDEN_OWNERSHIP`).
+    2. **Repeated and concurrent idempotency:** if already `confirmed`, returns the exact persisted authoritative outcome (`200 OK`, `idempotentReplay: true`) without duplicating events, invitations, relationships, or participation records.
+    3. **Expiration:** rejects pending proposals past `expiresAt` (`409 PROPOSAL_EXPIRED`).
+    4. **Optional version comparison:** if `stateFingerprint` is provided and mismatches the persisted proposal version, returns `409 PROPOSAL_STALE`.
+    5. **Live DB execution-time revalidation (always runs regardless of `stateFingerprint`):** revalidates permissions, consent (`discoverable`, `accepted` connections, `allowGroupPlanningInterests`, `allowGroupPlanningAvailability`), availability (`user_availabilities` vs `timeWindowCode`), accessibility (`requiresStepFreeAccess` vs `senza_barriere`), canonical public `venueId` (`400 INVALID_VENUE`), event timing (`startsAt > now`), and capacity before atomically committing domain writes and marking the proposal `confirmed`.
 
 ---
 
@@ -173,8 +197,8 @@ Shared across **Interactive Event Map**, **Accessible List View**, **Home**, and
 | Field | Present In | Type / Constraints | Description |
 | --- | --- | --- | --- |
 | `id`, `title`, `categoryTag`, `secondaryTags` | Summary & Detail | String, `InterestTag`, `InterestTag[]` | Core identity & category icon mapping for map markers. |
-| `neighborhood`, `venueName`, `locationLabel` | Summary & Detail | `Neighborhood`, String, String | Public civic/community venue display (never a private residence). |
-| `publicLatitude`, `publicLongitude` | Summary & Detail | Number (`[-90, 90]`, `[-180, 180]`) | Public meeting-point WGS84 coordinates for Interactive Event Map markers. |
+| `venueId`, `neighborhood`, `venueName`, `locationLabel` | Summary & Detail | `PublicVenueId`, `Neighborhood`, String, String | Canonical public venue ID and server-resolved civic/community venue display (never a private residence). |
+| `publicLatitude`, `publicLongitude` | Summary & Detail | Number (`[-90, 90]`, `[-180, 180]`) | Server-resolved public meeting-point WGS84 coordinates preserved in read DTOs for Interactive Event Map markers. |
 | `startsAt`, `endsAt` | Summary & Detail | ISO-8601 UTC | Event schedule displayed in `Europe/Rome` local time on UI. |
 | `maxParticipants`, `participantCount`, `spotsRemaining` | Summary & Detail | Integers (`spotsRemaining >= 0`) | Live server-computed capacity availability. |
 | `viewerStatus` | Summary & Detail | `none` \| `joined` \| `invited` \| `organizer` | Current session user's participation state (drives map preview & list buttons). |
@@ -198,7 +222,7 @@ Shared across **Interactive Event Map**, **Accessible List View**, **Home**, and
 | `POST /api/daily-question/answer` | Senior | `{ questionId: string, scheduledDate: YYYY-MM-DD, status: "answered" \| "skipped", selectedOptionId?: string \| null, allowRevision?: boolean }` | `{ recorded: true, idempotentReplay: boolean, revisionApplied: boolean, status, affectedInterests: InterestTag[] }` | Identical replay -> `200 (idempotentReplay: true)`. Conflicting same-day with `allowRevision=false` -> `409 ALREADY_ANSWERED_TODAY`. Same-day change with `allowRevision=true` -> updates row (`revisionApplied: true`). Past date -> `409 PAST_DATE_IMMUTABLE`. Skip adds `0` weight. | Dev 2 / Dev 1 |
 | `GET /api/events` | Senior | `?q=&category=&neighborhood=&dateFrom=&dateTo=&bbox=minLat,minLng,maxLat,maxLng&hasSpotsOnly=true\|false&accessibility=&scope=upcoming\|past\|mine&limit=50&offset=0` | `{ events: EventSummaryDTO[], total: number, mapDefaults: { centerLat, centerLng, zoom } }` | Read-only. Powers **both** Interactive Event Map and Accessible List View identically. Validates `bbox` coordinate bounds (`minLat < maxLat`, `minLng < maxLng`), ISO date filters, and enum values (`400 VALIDATION_ERROR`). | Dev 2 / Dev 1 |
 | `GET /api/events/:id` | Senior | Path `id` | `{ event: EventDetailDTO }` | Read-only. Includes public venue coordinates & map link; participant names shown ONLY where `showInEventLists=true`. Errors: `401`, `403`, `404`. | Dev 2 / Dev 1 |
-| `POST /api/events` | Senior | `{ title, description, categoryTag, secondaryTags?, neighborhood, venueName, locationLabel, publicLatitude?, publicLongitude?, startsAt, endsAt, maxParticipants, accessibilityTags, inviteConnectionIds?: string[], sourceStateFingerprint?: string }` | `{ event: EventDetailDTO, invitationsCreated: number }` (`201 Created`) | **Execution-time revalidation inside `BEGIN IMMEDIATE` transaction:** verifies `startsAt > now`, `endsAt > startsAt`, `maxParticipants` `2..50`, valid public WGS84 coordinates (defaulting to the selected `neighborhood`'s public community center if omitted), and that EVERY `inviteConnectionId` is currently an `accepted` connection (`403 NOT_CONNECTED`). Newly created event immediately appears on the Event Map and List View. | Dev 2 / Dev 1 |
+| `POST /api/events` | Senior | `{ title, description, categoryTag, secondaryTags?, venueId, startsAt, endsAt, maxParticipants, accessibilityTags, inviteConnectionIds?: string[] }` | `{ event: EventDetailDTO, invitationsCreated: number }` (`201 Created`) | **Mode A manual creation inside `BEGIN IMMEDIATE` transaction:** resolves canonical public `venueId` server-side into `neighborhood`, `venueName`, `locationLabel`, `publicLatitude`, `publicLongitude`; rejects unknown/unauthorized venues (`400 INVALID_VENUE` / `400 VALIDATION_ERROR`) and rejects arbitrary client-supplied coordinates or address labels (`.strict()`); verifies `startsAt > now`, `endsAt > startsAt`, `maxParticipants` `2..50`, and that EVERY `inviteConnectionId` is currently an `accepted` connection (`403 NOT_CONNECTED`). Newly created event immediately appears on the Event Map and List View. | Dev 2 / Dev 1 |
 | `POST /api/events/:id/join` | Senior | `{}` | `{ eventId, status: "joined", participantCount, spotsRemaining }` | Transactional check: published, future start time, `spotsRemaining > 0`, not already joined. Auto-accepts any pending invitation for `(eventId, userId)`. Updates capacity immediately across Map, List, and AI Planner. Errors: `404`, `409 EVENT_FULL`, `409 ALREADY_JOINED`, `409 EVENT_ALREADY_STARTED`. | Dev 2 / Dev 1 |
 | `POST /api/events/:id/leave` | Senior | `{}` | `{ eventId, status: "left", participantCount, spotsRemaining }` | Blocks organizer (`409 ORGANIZER_CANNOT_LEAVE`), past events (`409 EVENT_ALREADY_STARTED`), non-participants (`409 NOT_PARTICIPATING`). Frees 1 spot transactionally. | Dev 2 / Dev 1 |
 | `GET /api/invitations` | Senior | `?direction=received\|sent` (default `received`) | `{ invitations: EventInvitationDTO[] }` | Read-only. Lists pending/recent invitations for authenticated senior. | Dev 2 / Dev 1 |
@@ -206,7 +230,8 @@ Shared across **Interactive Event Map**, **Accessible List View**, **Home**, and
 | `GET /api/connections` | Senior | None | `{ accepted: ConnectionSummaryDTO[], pendingSent: ConnectionSummaryDTO[], pendingReceived: ConnectionSummaryDTO[] }` | Read-only. Shows consented ties only (never event co-attendees). | Dev 2 / Dev 1 |
 | `POST /api/connections/request` | Senior | `{ targetUserId: string }` | `{ relationshipId, targetUserId, status: "pending" }` (`201 Created`) | Verifies `targetUserId !== sessionUserId`, live `target.discoverable === true` (`403 TARGET_NOT_DISCOVERABLE`), and unique `pairKey` (`409 RELATIONSHIP_EXISTS`). | Dev 2 / Dev 1 |
 | `POST /api/connections/:id/respond` | Senior | `{ action: "accept" \| "decline" }` | `{ relationshipId, status: "accepted" \| "declined" }` | Enforces `sessionUserId === relationship.addresseeId` (`403 FORBIDDEN_OWNERSHIP`) and current status `pending`. | Dev 2 / Dev 1 |
-| `POST /api/planner/organize` | Senior | **`OrganizeRequestDTO`** (see §2.1) | **`OrganizationPlanDTO`** (see §2.9) | **100% Read-Only (0 DB writes).** If `neighborConnectionIds` supplied, verifies all are `accepted` connections (`403 NOT_CONNECTED`). Runs Layer 5 Engine -> Layer 3 LLM -> Layer 4 Validator/Fallback/Hydrator. | Dev 1 (Route + Planner) wiring Dev 2 (Engine) / Dev 1 (UI) |
+| `POST /api/planner/organize` | Senior | **`OrganizeRequestDTO`** (see §2.1) | **`OrganizationPlanDTO`** (see §2.9) | **Zero mutations to domain tables** (`events`, `event_participations`, `event_invitations`, `social_relationships`); LLM has zero DB/mutation authority. If `neighborConnectionIds` supplied, verifies all are `accepted` connections (`403 NOT_CONNECTED`). Runs Layer 5 Engine -> Layer 3 single runtime LLM -> Layer 4 Validator/Fallback/Hydrator, then calls Dev 2's `PlannerProposalService.savePendingProposals` to store non-binding TTL proposal snapshots bound to `sessionUserId`. | Dev 1 (Route + Planner) wiring Dev 2 (Engine + Proposal Store) / Dev 1 (UI) |
+| `POST /api/planner/proposals/:proposalId/confirm` | Senior | **`ConfirmProposalBody`** (`{ stateFingerprint?: string }`, see §2.10) | **`ConfirmProposalResponse`** (`200 OK`, see §2.10) | Resolves authoritative proposal server-side by `proposalId`; enforces `sessionUserId` ownership (`403 FORBIDDEN_OWNERSHIP`), repeated/concurrent idempotency (`idempotentReplay: true`), expiration (`409 PROPOSAL_EXPIRED`), optional `stateFingerprint` version comparison (`409 PROPOSAL_STALE`), and always revalidates live DB permissions, consent, availability, accessibility, canonical venue (`400 INVALID_VENUE`), timing, and capacity inside `BEGIN IMMEDIATE`. Invitees receive `pending` invitations and accept independently. | Dev 1 (Thin HTTP Route) delegating to Dev 2 (`PlannerProposalService`) / Dev 1 (UI) |
 
 ### 4.2 P1 Stretch Endpoints (Specified Upfront — Implemented Only After `demo-p0-ready` Freeze)
 

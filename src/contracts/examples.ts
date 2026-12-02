@@ -11,10 +11,15 @@ import type {
   EventSummaryDTO,
 } from "./events";
 import type {
+  ConfirmProposalBody,
+  ConfirmProposalRequest,
+  ConfirmProposalResponse,
   LLMDecisionDTO,
   OrganizationPlanDTO,
   OrganizeRequestDTO,
+  PersistableProposalRecord,
   PlannerContextDTO,
+  ServerHydrationTarget,
   ServerPlanningEnvelope,
 } from "./planner";
 import type {
@@ -238,6 +243,8 @@ export const SYNTHETIC_DAILY_QUESTION_ANSWER_RESPONSE: DailyQuestionAnswerRespon
   };
 
 const montanelliVenue = PUBLIC_VENUE_PRESETS[0]!;
+const melzoVenue = PUBLIC_VENUE_PRESETS[1]!;
+const bibliotecaVenue = PUBLIC_VENUE_PRESETS[2]!;
 const valvassoriVenue = PUBLIC_VENUE_PRESETS[4]!;
 
 export const SYNTHETIC_EVENT_SUMMARY_WALK: EventSummaryDTO = {
@@ -245,6 +252,7 @@ export const SYNTHETIC_EVENT_SUMMARY_WALK: EventSummaryDTO = {
   title: "Passeggiata calma ai Giardini Montanelli",
   categoryTag: "passeggiate",
   secondaryTags: ["caffe_chiacchiere"],
+  venueId: montanelliVenue.id,
   neighborhood: montanelliVenue.neighborhood,
   venueName: montanelliVenue.venueName,
   locationLabel: montanelliVenue.locationLabel,
@@ -264,6 +272,7 @@ export const SYNTHETIC_EVENT_SUMMARY_CERAMICS: EventSummaryDTO = {
   title: "Laboratorio di ceramica per principianti",
   categoryTag: "laboratorio_creativo",
   secondaryTags: ["caffe_chiacchiere"],
+  venueId: valvassoriVenue.id,
   neighborhood: valvassoriVenue.neighborhood,
   venueName: valvassoriVenue.venueName,
   locationLabel: valvassoriVenue.locationLabel,
@@ -301,17 +310,12 @@ export const SYNTHETIC_CREATE_EVENT_REQUEST: CreateEventRequest = {
     "Ci troviamo al mattino per leggere qualche pagina insieme e scambiare due chiacchiere con calma.",
   categoryTag: "lettura",
   secondaryTags: ["caffe_chiacchiere"],
-  neighborhood: "porta_venezia",
-  venueName: "Biblioteca Venezia",
-  locationLabel: "Biblioteca Venezia — Sala Lettura",
-  publicLatitude: 45.4754,
-  publicLongitude: 9.2072,
+  venueId: bibliotecaVenue.id,
   startsAt: "2026-12-08T09:30:00Z",
   endsAt: "2026-12-08T11:00:00Z",
   maxParticipants: 6,
   accessibilityTags: ["senza_barriere", "posti_a_sedere", "ambiente_silenzioso"],
   inviteConnectionIds: ["usr_giuseppe", "usr_anna"],
-  sourceStateFingerprint: "fp_demo_20261202_01",
 };
 
 export const SYNTHETIC_PARTICIPATION_RESPONSE: EventParticipationResponse = {
@@ -624,11 +628,12 @@ export const SYNTHETIC_ORGANIZATION_PLAN_NEIGHBORS: OrganizationPlanDTO = {
         description:
           "Un incontro tranquillo tra vicini in un luogo pubblico accessibile, con conferma libera per ciascun invitato.",
         categoryTag: "caffe_chiacchiere",
-        neighborhood: "porta_venezia",
-        venueName: "Centro Civico Via Melzo",
-        locationLabel: "Centro Civico Via Melzo — Sala Incontri",
-        publicLatitude: 45.473,
-        publicLongitude: 9.2091,
+        venueId: melzoVenue.id,
+        neighborhood: melzoVenue.neighborhood,
+        venueName: melzoVenue.venueName,
+        locationLabel: melzoVenue.locationLabel,
+        publicLatitude: melzoVenue.publicLatitude,
+        publicLongitude: melzoVenue.publicLongitude,
         startsAt: "2026-12-07T09:30:00Z",
         endsAt: "2026-12-07T11:00:00Z",
         maxParticipants: 4,
@@ -672,3 +677,197 @@ export const SYNTHETIC_ORGANIZATION_PLAN_EMPTY: OrganizationPlanDTO = {
     "Al momento non ci sono eventi compatibili con questi filtri. Puoi allargare il quartiere oppure creare un nuovo incontro nella sezione Eventi.",
   proposals: [],
 };
+
+const syntheticNeighborProposal = SYNTHETIC_ORGANIZATION_PLAN_NEIGHBORS.proposals[0]!;
+if (syntheticNeighborProposal.proposalType !== "neighbor_activity_draft") {
+  throw new Error("Expected synthetic neighbor activity draft proposal");
+}
+
+export const SYNTHETIC_NEIGHBOR_HYDRATION_TARGET: ServerHydrationTarget = {
+  targetType: "neighbor_activity_draft",
+  draftId: "draft_neighbor_01",
+  timeWindowCode: "weekday_morning",
+  participantRevalidationSnapshots: [
+    {
+      userId: "usr_giuseppe",
+      expectedAvailabilityStatus: "compatible",
+      reliedOnInterestConsent: true,
+      reliedOnAvailabilityConsent: true,
+    },
+    {
+      userId: "usr_anna",
+      expectedAvailabilityStatus: "unknown",
+      reliedOnInterestConsent: true,
+      reliedOnAvailabilityConsent: false,
+    },
+  ],
+  activityDraft: syntheticNeighborProposal.activityDraft,
+};
+
+export const SYNTHETIC_CONFIRM_PROPOSAL_BODY: ConfirmProposalBody = {
+  stateFingerprint: "fp_demo_20261202_01",
+};
+
+export const SYNTHETIC_CONFIRM_PROPOSAL_REQUEST: ConfirmProposalRequest = {
+  proposalId: "prop_demo_01",
+  stateFingerprint: "fp_demo_20261202_01",
+};
+
+export const SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_JOIN: ConfirmProposalResponse =
+  {
+    proposalId: "prop_demo_01",
+    action: "join_event",
+    status: "confirmed",
+    confirmedAt: "2026-12-02T10:03:00Z",
+    idempotentReplay: false,
+    participation: SYNTHETIC_PARTICIPATION_RESPONSE,
+  };
+
+export const SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CONNECTION: ConfirmProposalResponse =
+  {
+    proposalId: "prop_person_01",
+    action: "request_connection",
+    status: "confirmed",
+    confirmedAt: "2026-12-02T10:04:00Z",
+    idempotentReplay: false,
+    connectionRequest: {
+      relationshipId: "rel_maria_carlo",
+      targetUserId: "usr_carlo",
+      status: "pending",
+    },
+  };
+
+export const SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CREATE_INVITE: ConfirmProposalResponse =
+  {
+    proposalId: "prop_neighbor_01",
+    action: "create_and_invite_event",
+    status: "confirmed",
+    confirmedAt: "2026-12-02T10:07:00Z",
+    idempotentReplay: false,
+    createdEvent: {
+      event: {
+        id: "evt_caffe_vicini_01",
+        title: "Caffè e chiacchiere in Porta Venezia",
+        description:
+          "Un incontro tranquillo tra vicini in un luogo pubblico accessibile, con conferma libera per ciascun invitato.",
+        categoryTag: "caffe_chiacchiere",
+        secondaryTags: [],
+        venueId: melzoVenue.id,
+        neighborhood: melzoVenue.neighborhood,
+        venueName: melzoVenue.venueName,
+        locationLabel: melzoVenue.locationLabel,
+        publicLatitude: melzoVenue.publicLatitude,
+        publicLongitude: melzoVenue.publicLongitude,
+        startsAt: "2026-12-07T09:30:00Z",
+        endsAt: "2026-12-07T11:00:00Z",
+        maxParticipants: 4,
+        participantCount: 1,
+        spotsRemaining: 3,
+        viewerStatus: "organizer",
+        accessibilityTags: [
+          "senza_barriere",
+          "posti_a_sedere",
+          "piccolo_gruppo",
+        ],
+        organizerDisplayName: "Maria Rossi",
+        visibleParticipants: [{ userId: "usr_maria", displayName: "Maria Rossi" }],
+      },
+      invitationsCreated: 2,
+    },
+    invitations: [
+      {
+        id: "inv_neighbor_01",
+        eventId: "evt_caffe_vicini_01",
+        eventTitle: "Caffè e chiacchiere in Porta Venezia",
+        eventCategoryTag: "caffe_chiacchiere",
+        eventNeighborhood: melzoVenue.neighborhood,
+        eventLocationLabel: melzoVenue.locationLabel,
+        eventStartsAt: "2026-12-07T09:30:00Z",
+        eventEndsAt: "2026-12-07T11:00:00Z",
+        inviterId: "usr_maria",
+        inviterDisplayName: "Maria Rossi",
+        inviteeId: "usr_giuseppe",
+        inviteeDisplayName: "Giuseppe Bianchi",
+        status: "pending",
+        createdAt: "2026-12-02T10:07:00Z",
+        respondedAt: null,
+      },
+      {
+        id: "inv_neighbor_02",
+        eventId: "evt_caffe_vicini_01",
+        eventTitle: "Caffè e chiacchiere in Porta Venezia",
+        eventCategoryTag: "caffe_chiacchiere",
+        eventNeighborhood: melzoVenue.neighborhood,
+        eventLocationLabel: melzoVenue.locationLabel,
+        eventStartsAt: "2026-12-07T09:30:00Z",
+        eventEndsAt: "2026-12-07T11:00:00Z",
+        inviterId: "usr_maria",
+        inviterDisplayName: "Maria Rossi",
+        inviteeId: "usr_anna",
+        inviteeDisplayName: "Anna Conti",
+        status: "pending",
+        createdAt: "2026-12-02T10:07:00Z",
+        respondedAt: null,
+      },
+    ],
+  };
+
+export const SYNTHETIC_PERSISTABLE_PROPOSAL_JOIN: PersistableProposalRecord = {
+  proposalId: "prop_demo_01",
+  envelopeId: "ctx_demo_20261202_001",
+  ownerUserId: "usr_maria",
+  objectiveType: "discover_activities",
+  proposalType: "existing_event",
+  requiresConfirmationAction: "join_event",
+  stateFingerprint: "fp_demo_20261202_01",
+  createdAt: "2026-12-02T10:00:00Z",
+  expiresAt: "2026-12-02T10:15:00Z",
+  authoritativeTarget: {
+    action: "join_event",
+    eventId: SYNTHETIC_EVENT_SUMMARY_CERAMICS.id,
+  },
+};
+
+export const SYNTHETIC_PERSISTABLE_PROPOSAL_NEIGHBOR_DRAFT: PersistableProposalRecord =
+  {
+    proposalId: "prop_neighbor_01",
+    envelopeId: "ctx_demo_neighbors_001",
+    ownerUserId: "usr_maria",
+    objectiveType: "organize_neighbors_activity",
+    proposalType: "neighbor_activity_draft",
+    requiresConfirmationAction: "create_and_invite_event",
+    stateFingerprint: "fp_demo_neighbors_01",
+    createdAt: "2026-12-02T10:05:00Z",
+    expiresAt: "2026-12-02T10:20:00Z",
+    authoritativeTarget: {
+      action: "create_and_invite_event",
+      venueId: melzoVenue.id,
+      title: "Caffè e chiacchiere in Porta Venezia",
+      description:
+        "Un incontro tranquillo tra vicini in un luogo pubblico accessibile, con conferma libera per ciascun invitato.",
+      categoryTag: "caffe_chiacchiere",
+      startsAt: "2026-12-07T09:30:00Z",
+      endsAt: "2026-12-07T11:00:00Z",
+      timeWindowCode: "weekday_morning",
+      maxParticipants: 4,
+      accessibilityTags: [
+        "senza_barriere",
+        "posti_a_sedere",
+        "piccolo_gruppo",
+      ],
+      participantSnapshots: [
+        {
+          userId: "usr_giuseppe",
+          expectedAvailabilityStatus: "compatible",
+          reliedOnInterestConsent: true,
+          reliedOnAvailabilityConsent: true,
+        },
+        {
+          userId: "usr_anna",
+          expectedAvailabilityStatus: "unknown",
+          reliedOnInterestConsent: true,
+          reliedOnAvailabilityConsent: false,
+        },
+      ],
+    },
+  };

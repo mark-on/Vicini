@@ -1,6 +1,14 @@
 import { z } from "zod";
-import { EventSummaryDTOSchema } from "./events";
-import { DiscoverablePersonDTOSchema } from "./social";
+import {
+  CreateEventResponseSchema,
+  EventParticipationResponseSchema,
+  EventSummaryDTOSchema,
+} from "./events";
+import {
+  DiscoverablePersonDTOSchema,
+  EventInvitationDTOSchema,
+  RequestConnectionResponseSchema,
+} from "./social";
 import {
   AccessibilityTagSchema,
   AgeRangeSchema,
@@ -10,6 +18,7 @@ import {
   NoveltyPreferenceSchema,
   PublicLatitudeSchema,
   PublicLongitudeSchema,
+  PublicVenueIdSchema,
   SocialActivityPaceSchema,
   TimeWindowCodeSchema,
   ZoneProximitySchema,
@@ -423,6 +432,7 @@ export const NeighborActivityDraftDTOSchema = z
     title: z.string().min(4).max(100),
     description: z.string().min(10).max(800),
     categoryTag: InterestTagSchema,
+    venueId: PublicVenueIdSchema,
     neighborhood: NeighborhoodSchema,
     venueName: z.string().min(3).max(120),
     locationLabel: z.string().min(3).max(140),
@@ -438,6 +448,23 @@ export const NeighborActivityDraftDTOSchema = z
   .strict();
 export type NeighborActivityDraftDTO = z.infer<
   typeof NeighborActivityDraftDTOSchema
+>;
+
+/**
+ * Server-only per-participant consent & availability snapshot captured at
+ * proposal generation time so confirmation revalidates live DB state.
+ * Never sent to the LLM or returned to the client.
+ */
+export const ParticipantRevalidationSnapshotSchema = z
+  .object({
+    userId: z.string().min(1),
+    expectedAvailabilityStatus: z.enum(["compatible", "unknown"]),
+    reliedOnInterestConsent: z.boolean(),
+    reliedOnAvailabilityConsent: z.boolean(),
+  })
+  .strict();
+export type ParticipantRevalidationSnapshot = z.infer<
+  typeof ParticipantRevalidationSnapshotSchema
 >;
 
 export const ServerHydrationTargetSchema = z.discriminatedUnion("targetType", [
@@ -459,6 +486,11 @@ export const ServerHydrationTargetSchema = z.discriminatedUnion("targetType", [
     .object({
       targetType: z.literal("neighbor_activity_draft"),
       draftId: z.string().min(1),
+      timeWindowCode: TimeWindowCodeSchema,
+      participantRevalidationSnapshots: z
+        .array(ParticipantRevalidationSnapshotSchema)
+        .min(1)
+        .max(4),
       activityDraft: NeighborActivityDraftDTOSchema,
     })
     .strict(),
@@ -685,3 +717,195 @@ export const OrganizationPlanDTOSchema = z
     }
   });
 export type OrganizationPlanDTO = z.infer<typeof OrganizationPlanDTOSchema>;
+
+// ============================================================================
+// 7. Stage 4 — Explicit AI Proposal Confirmation & Persistence Contracts
+//    Endpoint: POST /api/planner/proposals/:proposalId/confirm
+// ============================================================================
+
+/**
+ * HTTP request body for POST /api/planner/proposals/:proposalId/confirm.
+ * Clients cannot supply authoritative targets, venues, coordinates, or invitees;
+ * authoritative proposal data is always resolved server-side by `proposalId`.
+ * Optional `stateFingerprint` compares the proposal version shown to the user
+ * against the persisted proposal record (`409 PROPOSAL_STALE` on mismatch).
+ */
+export const ConfirmProposalBodySchema = z
+  .object({
+    stateFingerprint: z.string().min(8).optional(),
+  })
+  .strict();
+export type ConfirmProposalBody = z.infer<typeof ConfirmProposalBodySchema>;
+
+/**
+ * Service-layer confirmation input assembled from path `:proposalId` and body.
+ */
+export const ConfirmProposalRequestSchema = z
+  .object({
+    proposalId: z.string().min(1),
+    stateFingerprint: z.string().min(8).optional(),
+  })
+  .strict();
+export type ConfirmProposalRequest = z.infer<
+  typeof ConfirmProposalRequestSchema
+>;
+
+const ConfirmProposalResponseBaseFields = {
+  proposalId: z.string().min(1),
+  status: z.literal("confirmed"),
+  confirmedAt: IsoTimestampSchema,
+  idempotentReplay: z.boolean(),
+};
+
+/**
+ * Uniform HTTP 200 response for POST /api/planner/proposals/:proposalId/confirm.
+ * Repeated or concurrent confirmations return the same authoritative outcome
+ * with `idempotentReplay: true` and zero duplicate domain records.
+ */
+export const ConfirmProposalResponseSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      ...ConfirmProposalResponseBaseFields,
+      action: z.literal("join_event"),
+      participation: EventParticipationResponseSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...ConfirmProposalResponseBaseFields,
+      action: z.literal("request_connection"),
+      connectionRequest: RequestConnectionResponseSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...ConfirmProposalResponseBaseFields,
+      action: z.literal("create_and_invite_event"),
+      createdEvent: CreateEventResponseSchema,
+      invitations: z.array(EventInvitationDTOSchema).min(1).max(4),
+    })
+    .strict(),
+]);
+export type ConfirmProposalResponse = z.infer<
+  typeof ConfirmProposalResponseSchema
+>;
+
+/**
+ * Authoritative server-only execution target persisted alongside a non-binding
+ * pending proposal in `planner_proposals`. Never accepted from client input and
+ * never directly executed by the LLM.
+ */
+export const PersistableProposalTargetSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.literal("join_event"),
+      eventId: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("request_connection"),
+      targetUserId: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("create_and_invite_event"),
+      venueId: PublicVenueIdSchema,
+      title: z.string().min(4).max(100),
+      description: z.string().min(10).max(800),
+      categoryTag: InterestTagSchema,
+      startsAt: IsoTimestampSchema,
+      endsAt: IsoTimestampSchema,
+      timeWindowCode: TimeWindowCodeSchema,
+      maxParticipants: z.number().int().min(2).max(50),
+      accessibilityTags: z.array(AccessibilityTagSchema),
+      participantSnapshots: z
+        .array(ParticipantRevalidationSnapshotSchema)
+        .min(1)
+        .max(4),
+    })
+    .strict(),
+]);
+export type PersistableProposalTarget = z.infer<
+  typeof PersistableProposalTargetSchema
+>;
+
+export const PersistableProposalRecordSchema = z
+  .object({
+    proposalId: z.string().min(1),
+    envelopeId: z.string().regex(/^ctx_[a-zA-Z0-9_-]+$/),
+    ownerUserId: z.string().min(1),
+    objectiveType: ObjectiveTypeSchema,
+    proposalType: z.enum([
+      "existing_event",
+      "discoverable_person",
+      "neighbor_activity_draft",
+    ]),
+    requiresConfirmationAction: ConfirmationActionSchema,
+    stateFingerprint: z.string().min(8),
+    createdAt: IsoTimestampSchema,
+    expiresAt: IsoTimestampSchema,
+    authoritativeTarget: PersistableProposalTargetSchema,
+  })
+  .strict()
+  .superRefine((record, ctx) => {
+    if (record.requiresConfirmationAction !== record.authoritativeTarget.action) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["authoritativeTarget", "action"],
+        message:
+          "authoritativeTarget.action deve corrispondere a requiresConfirmationAction.",
+      });
+    }
+    const expectedActionByType = {
+      existing_event: "join_event",
+      discoverable_person: "request_connection",
+      neighbor_activity_draft: "create_and_invite_event",
+    } as const;
+    if (
+      record.requiresConfirmationAction !==
+      expectedActionByType[record.proposalType]
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["requiresConfirmationAction"],
+        message: "requiresConfirmationAction non è coerente con proposalType.",
+      });
+    }
+    if (Date.parse(record.expiresAt) <= Date.parse(record.createdAt)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["expiresAt"],
+        message: "expiresAt deve essere successivo a createdAt.",
+      });
+    }
+  });
+export type PersistableProposalRecord = z.infer<
+  typeof PersistableProposalRecordSchema
+>;
+
+/**
+ * Cross-layer service port implemented by Developer 2 (Codex) and called by
+ * Developer 1's (Gemini) planner HTTP routes (`organize` and `confirm`).
+ *
+ * - `savePendingProposals`: persists non-binding TTL proposal snapshots bound to
+ *   `ownerUserId` without mutating any domain tables (`events`,
+ *   `event_participations`, `event_invitations`, `social_relationships`).
+ * - `confirmProposal`: executes inside a single `BEGIN IMMEDIATE` SQLite
+ *   transaction, enforcing ownership, repeated/concurrent idempotency,
+ *   expiration (`409 PROPOSAL_EXPIRED`), optional `stateFingerprint` version
+ *   comparison (`409 PROPOSAL_STALE`), and live database revalidation of
+ *   permissions, consent, availability, accessibility, timing, canonical public
+ *   venue, and capacity. Invitees always receive `pending` invitations and must
+ *   accept independently.
+ */
+export interface PlannerProposalService {
+  savePendingProposals(
+    records: readonly PersistableProposalRecord[],
+  ): void | Promise<void>;
+  confirmProposal(
+    sessionUserId: string,
+    request: ConfirmProposalRequest,
+  ): ConfirmProposalResponse | Promise<ConfirmProposalResponse>;
+}

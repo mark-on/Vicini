@@ -21,11 +21,11 @@ Vicini is architected as a **single-repository, single-runtime Modular Monolith*
 | Layer | Logical Name | Primary Responsibilities | Allowed Dependencies | Strictly Forbidden From |
 | --- | --- | --- | --- | --- |
 | **Layer 1** | **Presentation Layer** | Senior-accessible Italian UI: Mode A (Home, Daily Question, **Interactive Event Map + Accessible List Fallback**, Event Detail/Create, Invitations, Connections, Profile/Consent) and Mode B (Discover People, Neighbor Activity Organization Drafts & Confirmation Gates), typed API client, Zod-validated mock switch. | Shared Contracts, Layer 2 HTTP API, client-only Map renderer (`leaflet`). | Direct DB queries, direct LLM calls, bypassing confirmation gates, exposing private addresses/live user GPS, SSR-importing browser-only Leaflet. |
-| **Layer 2** | **API & Application Services** | Session auth & role/ownership enforcement; thin HTTP route handlers; transactional System A services (Session, Profile/Consent/Overrides, Daily Question, Events & Map queries/CRUD/Join/Leave, Invitations, Connections, P1 Caregiver); execution-time revalidation; read-only planning coordinator (`POST /api/planner/organize`). | Shared Contracts, Layer 3, Layer 4, Layer 5, Layer 6. | Trusting acting `userId` from client body; mutating DB during read/planning endpoints. |
-| **Layer 3** | **LLM Social Organizer** | Receives strictly minimized, pseudonymized `PlannerContextDTO` (never raw DB records or precise coordinates); compares meaningfully distinct feasible alternatives against `UserSocialObjective` and `SocialDecisionPrinciples`; returns strictly closed-world `LLMDecisionDTO`. | Shared Contracts (`PlannerContextDTO`, `LLMDecisionDTO`), configured runtime LLM Inference Client adapter. | Direct DB access; executing mutations; seeing real names/PII/server pseudonym maps/exact venue GPS; overriding hard constraints; generating free-form factual prose or unverified confidence scores. |
+| **Layer 2** | **API & Application Services** | Session auth & role/ownership enforcement; thin HTTP route handlers; transactional System A services (Session, Profile/Consent/Overrides, Daily Question, Events & Map queries with server-side `venueId` resolution/CRUD/Join/Leave, Invitations, Connections, P1 Caregiver); `PlannerProposalService` (`savePendingProposals` + atomic/idempotent `confirmProposal` with execution-time revalidation); planner HTTP routes (`POST /api/planner/organize`, `POST /api/planner/proposals/:proposalId/confirm`). | Shared Contracts, Layer 3, Layer 4, Layer 5, Layer 6. | Trusting acting `userId` or event coordinates/addresses from client body; mutating domain tables during read/planning endpoints. |
+| **Layer 3** | **LLM Social Organizer** | Receives strictly minimized, pseudonymized `PlannerContextDTO` (never raw DB records or precise coordinates); calls **one external runtime LLM** via **one server-side API key** to compare meaningfully distinct feasible alternatives against `UserSocialObjective` and `SocialDecisionPrinciples`; returns strictly closed-world `LLMDecisionDTO`. | Shared Contracts (`PlannerContextDTO`, `LLMDecisionDTO`), configured single runtime LLM Inference Client adapter. | Direct DB access; executing mutations; seeing real names/PII/server pseudonym maps/exact venue GPS; overriding hard constraints; generating free-form factual prose or unverified confidence scores. |
 | **Layer 4** | **Deterministic Plan Validator & Hydrator** | Validates **both** LLM outputs and deterministic fallback outputs against strict schema, closed-world membership, evidence validity, Rationale-to-Evidence Coherence Matrix, and live hard constraints; runs `deterministicFallbackOrganizer` on outage/timeout/rejection; hydrates opaque tokens via server-only `PseudonymMap` into `OrganizationPlanDTO` with audited Italian templates, `proposalExpiresAt`, `stateFingerprint`, and truthful `decisionSource`. | Shared Contracts, Server-Only `ServerPlanningEnvelope` (Layer 5), Layer 5 read-only constraint checks. | Performing DB writes; disguising fallback as LLM output; passing unvalidated proposals. |
-| **Layer 5** | **Social Intelligence Engine** | Deterministic, privacy-enforcing read-only analytical foundation (6 modules: Social Graph, Interest, Availability, Discovery, Planning, Constraint). Enforces hard constraints, aggregates only consented attributes, generates meaningfully distinct feasible alternatives, attaches typed `EvidenceItemDTO[]`, and produces `ServerPlanningEnvelope`. | Shared Contracts, Layer 6 (read-only). | Mutating DB; leaking unconsented attributes; equating co-attendance with friendship; assuming connection grants group-planning data access. |
-| **Layer 6** | **Persistence Layer** | SQLite schema (including public venue coordinates for events), Drizzle ORM repositories, `BEGIN IMMEDIATE` transactions, uniqueness constraints (`pairKey`, `(userId, scheduledDate)`), and deterministic Italian synthetic seed/reset CLI. | SQLite engine & Drizzle ORM only. | Ranking heuristics, LLM prompts, HTTP/UI logic. |
+| **Layer 5** | **Social Intelligence Engine** | Deterministic, privacy-enforcing read-only analytical foundation (6 modules: Social Graph, Interest, Availability, Discovery, Planning, Constraint). Enforces hard constraints, aggregates only consented attributes, generates meaningfully distinct feasible alternatives across all three social expansion strategies (maintaining relationships, discovering new people through existing interests, discovering compatible new hobbies/social opportunities), attaches typed `EvidenceItemDTO[]`, and produces `ServerPlanningEnvelope` with canonical `venueId` and revalidation snapshots. | Shared Contracts, Layer 6 (read-only). | Mutating DB; leaking unconsented attributes; equating co-attendance with friendship; assuming connection grants group-planning data access. |
+| **Layer 6** | **Persistence Layer** | SQLite schema (11 P0 domain tables with canonical `venueId` + server-resolved public venue coordinates, plus `planner_proposals` non-binding snapshot/idempotency ledger), Drizzle ORM repositories, `BEGIN IMMEDIATE` transactions, uniqueness constraints (`pairKey`, `(userId, scheduledDate)`), and deterministic Italian synthetic seed/reset CLI. | SQLite engine & Drizzle ORM only. | Ranking heuristics, LLM prompts, HTTP/UI logic. |
 
 ---
 
@@ -203,23 +203,27 @@ sequenceDiagram
             Val->>Val: Log rejection code, run deterministicFallbackOrganizer(ctx), validate fallback output
         end
         Val->>Val: Hydrate real authorized entities & render audited Italian templates
-        Val-->>API: OrganizationPlanDTO (non-binding, 0 DB writes, proposalExpiresAt, stateFingerprint)
+        Val-->>API: OrganizationPlanDTO (proposalExpiresAt, stateFingerprint)
+        API->>DB: savePendingProposals (non-binding TTL snapshot in planner_proposals; 0 domain writes)
         API-->>UI: 200 OK OrganizationPlanDTO
     end
 
     UI-->>Senior: Display Draft Card (activity, neighbors, time, public venue, grounded reasons, provenance badge)
-    Senior->>UI: Review / optionally edit draft -> click "Conferma, crea evento e invia inviti"
-    UI->>API: POST /api/events (with inviteConnectionIds, public coordinates & stateFingerprint)
-    API->>DB: BEGIN IMMEDIATE TRANSACTION
-    API->>DB: Execution-time revalidation (future time, capacity, live accepted connections)
-    alt Stale or constraint violated
+    Senior->>UI: Review draft -> click "Conferma, crea evento e invia inviti"
+    UI->>API: POST /api/planner/proposals/:proposalId/confirm ({ stateFingerprint? })
+    API->>DB: BEGIN IMMEDIATE TRANSACTION (PlannerProposalService.confirmProposal)
+    API->>DB: Verify ownership, idempotent/concurrent replay, expiration, optional stateFingerprint, and live DB permissions/consent/availability/accessibility/venueId/timing/capacity
+    alt Already confirmed (repeated or concurrent call)
+        API->>DB: COMMIT (no-op)
+        API-->>UI: 200 OK ConfirmProposalResponse (idempotentReplay: true, same outcome)
+    else Expired, stale, or constraint violated
         API->>DB: ROLLBACK
-        API-->>UI: 409 PROPOSAL_STALE / 403 NOT_CONNECTED / 409 EVENT_FULL
+        API-->>UI: 409 PROPOSAL_EXPIRED / 409 PROPOSAL_STALE / 403 NOT_CONNECTED / 400 INVALID_VENUE / 409 EVENT_FULL
         UI-->>Senior: Calm Italian explanation + one-tap "Aggiorna proposta"
     else Valid
-        API->>DB: Insert event (visible on Event Map) + organizer joined + pending event_invitations
+        API->>DB: Insert event (server-resolved venueId) + organizer joined + pending event_invitations + mark proposal confirmed
         API->>DB: COMMIT
-        API-->>UI: 201 Created (event + pending invitations)
+        API-->>UI: 200 OK ConfirmProposalResponse (idempotentReplay: false, createdEvent + pending invitations)
         UI-->>Senior: Confirmation screen ("Evento creato e inviti inviati")
     end
 ```
@@ -295,9 +299,9 @@ Evaluating **Leaflet + React Leaflet + OpenStreetMap-compatible tiles** for the 
 
 ## 6. Runtime Application LLM Inference Provider Evaluation (`REQUIRES HUMAN REVIEW` — `DEC-09`)
 
-### 6.1 Developer Coding Models vs. Application Runtime Inference LLM
-- **Developer AI Coding Models:** Gemini Hydrogen / Neon / Carbon (Dev 1 in Antigravity) and OpenAI Codex (Dev 2). These are IDE engineering tools—NOT the runtime API called by Vicini's backend.
-- **Application Runtime Inference LLM (`src/planner/llmClient.ts`):** The inference API called at runtime by Layer 3 to read `PlannerContextDTO` and emit `LLMDecisionDTO`.
+### 6.1 Developer Coding Models vs. Single Application Runtime Inference LLM
+- **Developer AI Coding Agents (Development Time Only):** Gemini Hydrogen / Neon / Carbon (Dev 1 in Google Antigravity) and OpenAI Codex (Dev 2). **Gemini and Codex are development agents, NOT separate runtime LLMs inside Vicini.**
+- **Single Application Runtime Inference LLM (`src/planner/llmClient.ts`):** The Vicini application uses **exactly one external runtime LLM** invoked server-side through **one server-side API key** (configured in `.env.local`) to read `PlannerContextDTO` and emit `LLMDecisionDTO`, backed by the mandatory local `deterministic_fallback` when unconfigured, timed out, errored, or rejected by validation.
 - **Mandatory Security & Billing Rules:** A ChatGPT or Antigravity subscription does **NOT** automatically grant programmatic REST API access. NEVER commit API keys (`.env.local` gitignored; `.env.example` placeholders only). NEVER activate an external inference provider without explicit human approval.
 
 ### 6.2 Provider Comparison & Recommendation

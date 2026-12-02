@@ -66,9 +66,28 @@ export const NEIGHBORHOOD_ADJACENCY: Record<Neighborhood, readonly Neighborhood[
 export const PublicLatitudeSchema = z.number().min(-90).max(90);
 export const PublicLongitudeSchema = z.number().min(-180).max(180);
 
+export const PUBLIC_VENUE_IDS = [
+  "venue_pv_montanelli",
+  "venue_pv_melzo",
+  "venue_pv_biblioteca",
+  "venue_cs_leonardo",
+  "venue_cs_valvassori",
+  "venue_br_orto",
+  "venue_br_braidense",
+  "venue_is_bam",
+  "venue_is_memoria",
+  "venue_nv_darsena",
+  "venue_nv_baden",
+  "venue_pr_guastalla",
+  "venue_pr_medaglie",
+] as const;
+
+export const PublicVenueIdSchema = z.enum(PUBLIC_VENUE_IDS);
+export type PublicVenueId = z.infer<typeof PublicVenueIdSchema>;
+
 export const PublicVenuePresetSchema = z
   .object({
-    id: z.string().min(1),
+    id: PublicVenueIdSchema,
     neighborhood: NeighborhoodSchema,
     venueName: z.string().min(3).max(120),
     locationLabel: z.string().min(3).max(140),
@@ -206,6 +225,20 @@ export const PUBLIC_VENUE_PRESETS: readonly PublicVenuePreset[] = [
     publicLongitude: 9.2025,
   },
 ] as const;
+
+export const PUBLIC_VENUE_BY_ID: ReadonlyMap<PublicVenueId, PublicVenuePreset> =
+  new Map(PUBLIC_VENUE_PRESETS.map((venue) => [venue.id, venue]));
+
+/**
+ * Resolves an authorized public civic/community venue server-side by canonical `venueId`.
+ * Returns `undefined` for unknown or unauthorized venue identifiers.
+ */
+export function getPublicVenueById(
+  venueId: string,
+): PublicVenuePreset | undefined {
+  const parsed = PublicVenueIdSchema.safeParse(venueId);
+  return parsed.success ? PUBLIC_VENUE_BY_ID.get(parsed.data) : undefined;
+}
 
 export const ACCESSIBILITY_TAGS = [
   "senza_barriere",
