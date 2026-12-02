@@ -1,16 +1,20 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
+  Calendar,
   Keyboard,
   Mic,
   MicOff,
+  RefreshCw,
   Send,
   Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import type {
+  FallbackReasonCode,
   HydratedProposalDTO,
   ObjectiveType,
   OrganizationPlanDTO,
@@ -24,6 +28,7 @@ import {
   DemoLabel,
   ErrorBanner,
   LoadingCard,
+  SuccessBanner,
 } from "@/components/ui/Primitives";
 import { ProposalCard } from "./ProposalCard";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
@@ -66,10 +71,21 @@ const QUICK_PROMPTS: { label: string; objectiveType: ObjectiveType }[] = [
     objectiveType: "discover_people",
   },
   {
-    label: "Nuovi hobby e conoscenze",
-    objectiveType: "meet_new_people_via_activity",
+    label: "Mantieni i contatti",
+    objectiveType: "maintain_relationships",
   },
 ];
+
+const FALLBACK_EXPLANATION_IT: Record<FallbackReasonCode, string> = {
+  PROVIDER_UNCONFIGURED:
+    "Modalità guidata locale attiva: le proposte sono selezionate in modo trasparente dal motore locale di Vicini.",
+  PROVIDER_TIMEOUT:
+    "Il servizio AI ha impiegato troppo tempo: abbiamo preparato subito proposte sicure in modalità guidata locale.",
+  PROVIDER_ERROR:
+    "Servizio AI temporaneamente non disponibile: abbiamo usato la modalità guidata locale.",
+  VALIDATION_REJECTED:
+    "Per la tua sicurezza abbiamo applicato la modalità guidata locale verificata.",
+};
 
 function inferObjectiveFromText(text: string): ObjectiveType {
   const lower = text.toLowerCase();
@@ -87,6 +103,9 @@ function inferObjectiveFromText(text: string): ObjectiveType {
     lower.includes("amic")
   ) {
     return "discover_people";
+  }
+  if (lower.includes("contatt") || lower.includes("sentir") || lower.includes("rived")) {
+    return "maintain_relationships";
   }
   if (lower.includes("nuov") || lower.includes("hobby")) {
     return "meet_new_people_via_activity";
@@ -109,9 +128,14 @@ export function VicAssistantView() {
   });
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [lastObjective, setLastObjective] = useState<ObjectiveType | null>(null);
   const [lastQueryText, setLastQueryText] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [confirmOutcomeText, setConfirmOutcomeText] = useState<string | null>(
+    null,
+  );
   const [plan, setPlan] = useState<OrganizationPlanDTO | null>(null);
   const [planIsDemo, setPlanIsDemo] = useState(false);
   const [confirmedIds, setConfirmedIds] = useState<Record<string, boolean>>({});
@@ -148,6 +172,9 @@ export function VicAssistantView() {
   async function requestPlan(objectiveType: ObjectiveType, spokenLabel: string) {
     setLoading(true);
     setError(null);
+    setNeedsRefresh(false);
+    setConfirmOutcomeText(null);
+    setLastObjective(objectiveType);
     setLastQueryText(spokenLabel);
     try {
       const res = await viciniApi.organize({
@@ -252,18 +279,32 @@ export function VicAssistantView() {
     if (!pendingConfirm || !plan) return;
     setConfirmBusy(true);
     setError(null);
+    setNeedsRefresh(false);
 
     try {
+      let summaryText = "Proposta confermata con successo!";
       if (!planIsDemo) {
-        await viciniApi.confirmProposal(pendingConfirm.proposalId, {
+        const res = await viciniApi.confirmProposal(pendingConfirm.proposalId, {
           stateFingerprint: plan.stateFingerprint,
         });
+        if (res.data.action === "join_event") {
+          summaryText = res.data.idempotentReplay
+            ? "La tua partecipazione era già confermata in Eventi."
+            : "Partecipazione confermata! Trovi questo appuntamento nella sezione Eventi.";
+        } else if (res.data.action === "request_connection") {
+          summaryText =
+            "Richiesta di conoscenza inviata! Puoi seguirla dal tuo Profilo.";
+        } else if (res.data.action === "create_and_invite_event") {
+          summaryText = `Evento "${res.data.createdEvent.event.title}" creato e ${res.data.invitations.length} inviti inviati ai tuoi vicini (liberi di accettare).`;
+        }
       } else {
         // Real Mode A execution when planner HTTP endpoint (T2.2) is not mounted yet
         if (pendingConfirm.proposalType === "existing_event") {
           await viciniApi.joinEvent(pendingConfirm.event.id);
+          summaryText = `Ti sei iscritto a "${pendingConfirm.event.title}"! Trovi l'appuntamento in Eventi.`;
         } else if (pendingConfirm.proposalType === "discoverable_person") {
           await viciniApi.requestConnection(pendingConfirm.person.userId);
+          summaryText = `Richiesta di conoscenza inviata a ${pendingConfirm.person.displayName}.`;
         } else if (pendingConfirm.proposalType === "neighbor_activity_draft") {
           const draft = pendingConfirm.activityDraft;
           await viciniApi.createEvent({
@@ -278,6 +319,7 @@ export function VicAssistantView() {
             accessibilityTags: draft.accessibilityTags,
             inviteConnectionIds: draft.suggestedParticipants.map((p) => p.userId),
           });
+          summaryText = `Evento "${draft.title}" creato e inviti inviati ai vicini selezionati!`;
         }
       }
 
@@ -285,10 +327,17 @@ export function VicAssistantView() {
         ...prev,
         [pendingConfirm.proposalId]: true,
       }));
-      showToast("Proposta confermata con successo!", "success");
+      setConfirmOutcomeText(summaryText);
+      showToast(summaryText, "success");
       speakItalian("Perfetto, la tua conferma è stata registrata.");
       await refreshCounts();
     } catch (err) {
+      if (
+        err instanceof ViciniApiError &&
+        (err.code === "PROPOSAL_EXPIRED" || err.code === "PROPOSAL_STALE")
+      ) {
+        setNeedsRefresh(true);
+      }
       const msg =
         err instanceof ViciniApiError
           ? err.message
@@ -311,7 +360,11 @@ export function VicAssistantView() {
             onClick={() => {
               const next = !voiceOutputEnabled;
               setVoiceOutputEnabled(next);
-              if (!next && typeof window !== "undefined" && "speechSynthesis" in window) {
+              if (
+                !next &&
+                typeof window !== "undefined" &&
+                "speechSynthesis" in window
+              ) {
                 window.speechSynthesis.cancel();
               }
             }}
@@ -447,31 +500,86 @@ export function VicAssistantView() {
         </div>
       </section>
 
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? (
+        <div className="space-y-3">
+          <ErrorBanner
+            message={error}
+            onRetry={
+              lastObjective && lastQueryText
+                ? () => void requestPlan(lastObjective, lastQueryText)
+                : undefined
+            }
+          />
+          {needsRefresh && lastObjective && lastQueryText ? (
+            <Button
+              variant="primary"
+              fullWidth
+              onClick={() => void requestPlan(lastObjective, lastQueryText)}
+            >
+              <RefreshCw className="h-5 w-5" aria-hidden="true" />
+              Chiedi proposte aggiornate
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {confirmOutcomeText ? (
+        <div className="space-y-3">
+          <SuccessBanner message={confirmOutcomeText} />
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href="/eventi"
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border-2 border-[#1B5E4A] bg-white px-4 py-2 text-[17px] font-bold text-[#14532D] hover:bg-[#E6F6EC]"
+            >
+              <Calendar className="h-5 w-5" aria-hidden="true" />
+              Vai ai tuoi Eventi
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
       {loading ? <LoadingCard label="Vic sta preparando le proposte per te..." /> : null}
 
       {/* Validated Organization Plan & Proposal Cards */}
       {plan && !loading ? (
         <section aria-label="Proposte preparate da Vic" className="space-y-4">
-          <Card tone="peach">
+          <Card tone="peach" className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Badge tone="sage">
-                {plan.decisionSource === "llm_organizer"
-                  ? "Proposta Vicini AI"
-                  : "Modalità guidata locale"}
-              </Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                {plan.decisionSource === "llm_organizer" ? (
+                  <Badge tone="sage">Decisione Vicini AI</Badge>
+                ) : plan.decisionSource === "deterministic_fallback" ? (
+                  <Badge tone="sky">Modalità guidata locale</Badge>
+                ) : (
+                  <Badge tone="neutral">Nessuna opzione compatibile</Badge>
+                )}
+
+                {plan.adaptedFromDailyQuestion ? (
+                  <Badge tone="lavender">Adattato alla Domanda del giorno</Badge>
+                ) : null}
+              </div>
+
               {planIsDemo ? (
                 <DemoLabel text="Planner demo (in attesa di T2.2)" />
               ) : null}
             </div>
+
             {lastQueryText ? (
-              <p className="mt-2 text-[16px] font-semibold text-[#7C2D12]">
+              <p className="text-[16px] font-semibold text-[#7C2D12]">
                 Richiesta: &ldquo;{lastQueryText}&rdquo;
               </p>
             ) : null}
-            <p className="mt-2 text-[18px] font-bold leading-relaxed text-[#0F172A]">
+
+            <p className="text-[18px] font-bold leading-relaxed text-[#0F172A]">
               {plan.overallStrategyIt}
             </p>
+
+            {plan.decisionSource === "deterministic_fallback" &&
+            plan.fallbackReasonCode ? (
+              <p className="rounded-xl bg-white/80 px-3.5 py-2 text-[15px] font-medium text-[#292524]">
+                {FALLBACK_EXPLANATION_IT[plan.fallbackReasonCode]}
+              </p>
+            ) : null}
           </Card>
 
           {plan.proposals.length === 0 ? (
