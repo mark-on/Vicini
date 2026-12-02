@@ -73,8 +73,45 @@ Vicini is developed by a **three-person human team**, governed for software impl
 
 ---
 
-## 5. Immediate Next Step Before Coding
+## 5. Local Setup & Running the Integrated Application
 
-1. Humans review and approve the pending decisions in [`docs/DECISIONS.md`](./docs/DECISIONS.md) (especially stack `DEC-01`, Bounded LLM Organizer `DEC-04B`, runtime LLM provider `DEC-09`, Event Map library `DEC-18`, and P0 scope `DEC-14`).
-2. Humans commit these consolidated planning documents to `mark-on/Vicini` (via a `docs/*` branch/PR or alongside `T0.2`).
-3. Authorize **`T0.2 — Bootstrap & Frozen Contracts`** on branch `feat/bootstrap-contracts` from `main` (`e94737c`).
+### Prerequisites
+- Node.js 20+ and npm
+- A valid Google Gemini API key (`GEMINI_API_KEY`) authorized for the **Generative Language API** (`generativelanguage.googleapis.com`). If omitted, Vicini runs transparently in validated `deterministic_fallback` mode without silently mocking APIs.
+
+### Quick Start (Fresh Checkout)
+1. Install dependencies:
+   ```bash
+   npm install
+   ```
+2. Copy `.env.example` to `.env.local` (never commit `.env.local`) and set your server-side `GEMINI_API_KEY`:
+   ```env
+   DEMO_MODE=true
+   NEXT_PUBLIC_DEMO_MODE=true
+   NEXT_PUBLIC_USE_MOCKS=false
+   DATABASE_URL=./data/vicini.db
+   # Optional for local HTTP loopback; set explicitly behind a proxy/HTTPS to match the exact URL:
+   # APP_ORIGIN=http://localhost:3000
+   NEXT_PUBLIC_MAP_TILE_URL=https://tile.openstreetmap.org/{z}/{x}/{y}.png
+   VICINI_LLM_PROVIDER=gemini
+   VICINI_LLM_MODEL=gemini-3.5-flash-lite
+   GEMINI_API_KEY=<YOUR_GEMINI_API_KEY>
+   ```
+   Leave `VICINI_LLM_THINKING_LEVEL`, `LLM_THINKING_LEVEL`, and `VICINI_API_ORIGIN` unset. Rebuild whenever `NEXT_PUBLIC_*` variables change.
+3. Initialize and seed the local SQLite database:
+   ```bash
+   npm run demo:reset
+   ```
+4. Build and start the production server:
+   ```bash
+   npx next build --webpack
+   npm run start
+   ```
+5. Open `http://localhost:3000` (select a demo persona such as **Maria Rossi** for the Senior experience and **Vic**, or **Luca Rossi** for the Caregiver summary view).
+
+### Verification Commands
+```bash
+npm run typecheck
+npm run lint
+npm test
+```
