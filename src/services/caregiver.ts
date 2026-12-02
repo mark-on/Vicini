@@ -125,6 +125,8 @@ function recordedIndex(attendance: { date: string }[], startDate: string, endDat
   const distinctDays = new Set(attendance.map(({ date }) => date));
   if (distinctDays.size < RECORDED_ACTIVITY_MIN_DISTINCT_DAYS) return;
   const count = attendance.length;
+  // Non-clinical bands use confirmed event counts in this 28-day window:
+  // 3–4 low, 5–8 moderate, and 9+ higher recorded activity.
   const band = count <= 4 ? "low_recorded_activity" as const
     : count <= 8 ? "moderate_recorded_activity" as const : "higher_recorded_activity" as const;
   const labelIt = band === "low_recorded_activity" ? "Attività registrata: fascia contenuta"
