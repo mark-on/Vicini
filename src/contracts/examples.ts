@@ -37,7 +37,6 @@ import type {
 import type { GetSessionResponse, SwitchSessionRequest } from "./session";
 import type {
   ConnectionsListResponse,
-  DiscoverablePeopleResponse,
   EventInvitationDTO,
   InvitationsListResponse,
   RespondInvitationRequest,
@@ -405,6 +404,17 @@ export const SYNTHETIC_ORGANIZE_REQUEST: OrganizeRequestDTO = {
   excludeIds: [],
 };
 
+export const SYNTHETIC_ORGANIZE_REQUEST_SOCIAL_EXPANSION: OrganizeRequestDTO = {
+  objective: {
+    objectiveType: "discover_activities",
+    socialGoal: "meet_new_people_via_events",
+    preferredDayGroup: "any",
+    strictTimeConstraint: false,
+    maxSelections: 2,
+  },
+  excludeIds: [],
+};
+
 /**
  * Outbound PlannerContextDTO: strictly pseudonymized, zero PII, zero GPS coords.
  */
@@ -731,20 +741,6 @@ export const SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_JOIN: ConfirmProposalResponse =
     participation: SYNTHETIC_PARTICIPATION_RESPONSE,
   };
 
-export const SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CONNECTION: ConfirmProposalResponse =
-  {
-    proposalId: "prop_person_01",
-    action: "request_connection",
-    status: "confirmed",
-    confirmedAt: "2026-12-02T10:04:00Z",
-    idempotentReplay: false,
-    connectionRequest: {
-      relationshipId: "rel_maria_carlo",
-      targetUserId: "usr_carlo",
-      status: "pending",
-    },
-  };
-
 export const SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CREATE_INVITE: ConfirmProposalResponse =
   {
     proposalId: "prop_neighbor_01",
@@ -878,23 +874,6 @@ export const SYNTHETIC_PERSISTABLE_PROPOSAL_NEIGHBOR_DRAFT: PersistableProposalR
         },
       ],
     },
-  };
-
-export const SYNTHETIC_DISCOVERABLE_PEOPLE_RESPONSE: DiscoverablePeopleResponse =
-  {
-    people: [
-      {
-        userId: "usr_carlo",
-        displayName: "Carlo Ferri",
-        ageRange: "70-79",
-        neighborhood: "brera",
-        bioIt:
-          "Appassionato di ceramica, musei e passeggiate tranquille nel quartiere.",
-        sharedInterests: ["laboratorio_creativo", "passeggiate"],
-        mutualConnectionsCount: 1,
-        sharedPastEventsCount: 1,
-      },
-    ],
   };
 
 export const SYNTHETIC_UPDATE_CAREGIVER_GRANTS_REQUEST: UpdateCaregiverGrantsRequest =
