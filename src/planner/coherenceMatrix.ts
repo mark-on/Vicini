@@ -27,14 +27,18 @@ export function isSocialExpansionObjective(
 ): boolean {
   return (
     plannerContext.objective.objectiveType === "meet_new_people_via_activity" ||
-    plannerContext.objective.socialGoal === "meet_new_people_via_events"
+    (plannerContext.objective.objectiveType === "discover_activities" &&
+      plannerContext.objective.socialGoal === "meet_new_people_via_events")
   );
 }
 
 export function isHobbyExplorationObjective(
   plannerContext: PlannerContextDTO,
 ): boolean {
-  return plannerContext.objective.socialGoal === "explore_hobbies";
+  return (
+    plannerContext.objective.objectiveType === "discover_activities" &&
+    plannerContext.objective.socialGoal === "explore_hobbies"
+  );
 }
 
 export function getEffectiveMaxSelections(

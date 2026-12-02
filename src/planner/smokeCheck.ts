@@ -41,6 +41,22 @@ function loadDotEnvLocal(envPath = resolve(process.cwd(), ".env.local")): void {
   }
 }
 
+function buildSyntheticHobbyExplorationEnvelope(): ServerPlanningEnvelope {
+  return {
+    ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+    envelopeId: "ctx_smoke_hobbies_01",
+    plannerContext: {
+      ...SYNTHETIC_PLANNER_CONTEXT,
+      contextId: "ctx_smoke_hobbies_01",
+      objective: {
+        ...SYNTHETIC_PLANNER_CONTEXT.objective,
+        objectiveType: "discover_activities",
+        socialGoal: "explore_hobbies",
+      },
+    },
+  };
+}
+
 function buildSyntheticExpandSocialCircleEnvelope(): ServerPlanningEnvelope {
   return {
     envelopeId: "ctx_smoke_expand_events_01",
@@ -51,7 +67,7 @@ function buildSyntheticExpandSocialCircleEnvelope(): ServerPlanningEnvelope {
     plannerContext: {
       contextId: "ctx_smoke_expand_events_01",
       objective: {
-        objectiveType: "meet_new_people_via_activity",
+        objectiveType: "discover_activities",
         socialGoal: "meet_new_people_via_events",
         preferredDayGroup: "any",
         strictTimeConstraint: false,
@@ -163,7 +179,7 @@ function buildSyntheticMaintainRelationshipsEnvelope(): ServerPlanningEnvelope {
     plannerContext: {
       contextId: "ctx_smoke_neighbors_01",
       objective: {
-        objectiveType: "organize_neighbors_activity",
+        objectiveType: "maintain_relationships",
         preferredDayGroup: "weekday",
         strictTimeConstraint: false,
         maxSelections: 1,
@@ -432,15 +448,15 @@ async function main(): Promise<void> {
 
   const scenarios: Array<{ label: string; envelope: ServerPlanningEnvelope }> = [
     {
-      label: "Strategy 3 — Explore compatible new hobbies via activities (Daily Question)",
-      envelope: SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      label: "Strategy 3 — Explore compatible new hobbies (discover_activities + explore_hobbies)",
+      envelope: buildSyntheticHobbyExplorationEnvelope(),
     },
     {
-      label: "Strategy 2 — Expand social circles through compatible events",
+      label: "Strategy 2 — Expand social circles via events (discover_activities + meet_new_people_via_events)",
       envelope: buildSyntheticExpandSocialCircleEnvelope(),
     },
     {
-      label: "Strategy 1 — Maintain existing relationships through shared activities",
+      label: "Strategy 1 — Maintain existing relationships via shared activities (maintain_relationships)",
       envelope: buildSyntheticMaintainRelationshipsEnvelope(),
     },
   ];

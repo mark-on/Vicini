@@ -29,9 +29,60 @@ function pickCoherentOverrideReason(
     return { reason: "NONE_TOP_RANK" };
   }
 
+  const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
+  const hasFamiliarAlternative = plannerContext.feasibleOptions.some(
+    (opt) => opt.noveltyBucket === "familiar",
+  );
+  if (
+    effectiveNovelty === "familiar" &&
+    option.noveltyBucket === "stretch" &&
+    hasFamiliarAlternative
+  ) {
+    return null;
+  }
+
+  const isLowPressure =
+    plannerContext.userProfileSummary.socialActivityPace === "low" ||
+    plannerContext.userProfileSummary.recentDeclineCount >= 3;
+  const socialExpansion = isSocialExpansionObjective(plannerContext);
+  const hobbyExploration = isHobbyExplorationObjective(plannerContext);
+
   const dq = findEvidence(option, "DAILY_QUESTION_ALIGNMENT");
-  if (dq) {
+  if (dq && (!isLowPressure || option.noveltyBucket === "familiar")) {
     return { reason: "DAILY_QUESTION_PRIORITY", requiredEvidence: dq };
+  }
+
+  if (isLowPressure) {
+    const lowPressure = findEvidence(
+      option,
+      "ACCESSIBILITY_FIT",
+      "LOW_PRESSURE_SMALL_GROUP",
+    );
+    if (lowPressure) {
+      return { reason: "LOWER_SOCIAL_PRESSURE_FIT", requiredEvidence: lowPressure };
+    }
+  }
+
+  if (socialExpansion) {
+    const cliqueBreaker = findEvidence(
+      option,
+      "NEW_PEOPLE_OPPORTUNITY",
+      "MUTUAL_CONNECTION_BRIDGE",
+    );
+    if (cliqueBreaker) {
+      return { reason: "AVOID_ROUTINE_CLIQUE", requiredEvidence: cliqueBreaker };
+    }
+  }
+
+  if (hobbyExploration && effectiveNovelty !== "familiar" && option.noveltyBucket === "stretch") {
+    const noveltyEv = findEvidence(
+      option,
+      "GENTLE_AFFINITY_BRIDGE",
+      "NEW_PEOPLE_OPPORTUNITY",
+    );
+    if (noveltyEv) {
+      return { reason: "BETTER_NOVELTY_BALANCE", requiredEvidence: noveltyEv };
+    }
   }
 
   const lowPressure = findEvidence(
@@ -41,6 +92,10 @@ function pickCoherentOverrideReason(
   );
   if (lowPressure) {
     return { reason: "LOWER_SOCIAL_PRESSURE_FIT", requiredEvidence: lowPressure };
+  }
+
+  if (dq) {
+    return { reason: "DAILY_QUESTION_PRIORITY", requiredEvidence: dq };
   }
 
   const maintenance = findEvidence(option, "RELATIONSHIP_MAINTENANCE_DUE");
@@ -71,7 +126,6 @@ function pickCoherentOverrideReason(
     return { reason: "AVOID_ROUTINE_CLIQUE", requiredEvidence: cliqueBreaker };
   }
 
-  const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
   if (effectiveNovelty !== "familiar" && option.noveltyBucket === "stretch") {
     const noveltyEv = findEvidence(
       option,
@@ -100,9 +154,7 @@ function pickCoherentBalanceGoal(
         "RELATIONSHIP_MAINTENANCE_DUE",
         "FAMILIAR_FACE_PRESENT",
       );
-      if (maintainEv) {
-        return { goal: "MAINTAIN_RELATIONSHIPS", requiredEvidence: maintainEv };
-      }
+      return { goal: "MAINTAIN_RELATIONSHIPS", requiredEvidence: maintainEv };
     }
     const groupEv = findEvidence(
       option,
