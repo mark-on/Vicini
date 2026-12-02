@@ -12,6 +12,7 @@ import { seedDemo } from "@/db/seed";
 import { readProfile } from "@/domain/profile";
 import { recordAnswer, todayQuestion } from "@/services/daily-question";
 import { buildPlanningEnvelope } from "@/engine";
+import { insertEvent } from "@/services/events";
 import { plannerProposalService } from "@/services/planner-proposals";
 import { invitationsFor, requestConnection, respondConnection, respondInvitation } from "@/services/social";
 
@@ -185,4 +186,21 @@ it("recomputes Daily Question signals after replay and revision", () => {
   const revised = readProfile(actor.userId);
   expect(revised.inferredInterests).toEqual([expect.objectContaining({ tag: "laboratorio_creativo", inferredWeight: 0.4 })]);
   expect(revised.explicitInterests).toEqual(initial.explicitInterests);
+});
+
+
+it("allows event creation starting at tomorrow's midnight in Rome", () => {
+  const now = "2026-12-02T22:30:00.000Z";
+  const request = {
+    title: "Lettura di quartiere", description: "Incontro di lettura tra vicini.",
+    categoryTag: "lettura" as const, secondaryTags: [], accessibilityTags: [],
+    venueId: "venue_pv_biblioteca" as const, maxParticipants: 4,
+    startsAt: "2026-12-02T22:45:00.000Z", endsAt: "2026-12-02T23:45:00.000Z",
+  };
+  expect(() => insertEvent(getDb(), "usr_maria", request, now)).toThrow(
+    "Scegli una data da domani in poi.",
+  );
+  const startsAt = "2026-12-02T23:00:00.000Z";
+  const result = insertEvent(getDb(), "usr_maria", { ...request, startsAt }, now);
+  expect(result.event.startsAt).toBe(startsAt);
 });

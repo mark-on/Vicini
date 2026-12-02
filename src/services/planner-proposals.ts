@@ -8,6 +8,7 @@ import { availabilities, profiles, proposals, users, venues } from "../db/schema
 import { overlapsEnrollment, timeWindow } from "../engine/availability";
 import { declaredSlot } from "../engine/constraints";
 import { changeParticipation, eventDetail, insertEvent } from "./events";
+import { EVENT_CREATION_DATE_MESSAGE, isEventCreationDateAllowed } from "../lib/event-date";
 import { ApiError } from "./http";
 import { invitationsFor } from "./social";
 
@@ -24,7 +25,9 @@ function isRetiredPersonProposal(snapshot: unknown) {
 function revalidateGroup(db: Db, actor: string, target: Extract<PersistableProposalTarget, { action: "create_and_invite_event" }>, now: string) {
   const startsAt = new Date(target.startsAt).toISOString();
   const endsAt = new Date(target.endsAt).toISOString();
-  if (startsAt <= now) throw new ApiError("EVENT_ALREADY_STARTED", "L'orario proposto è già passato.");
+  if (!isEventCreationDateAllowed(new Date(startsAt), new Date(now))) {
+    throw new ApiError("EVENT_ALREADY_STARTED", EVENT_CREATION_DATE_MESSAGE);
+  }
   if (endsAt <= startsAt || Date.parse(endsAt) - Date.parse(startsAt) > 43200000) stale();
   const invitees = target.participantSnapshots.map((person) => person.userId);
   if (new Set(invitees).size !== invitees.length || invitees.includes(actor) || target.maxParticipants < invitees.length + 1) stale();

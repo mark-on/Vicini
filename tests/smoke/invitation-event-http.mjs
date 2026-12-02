@@ -238,9 +238,26 @@ try {
   await expectStatus(consentCreate, 201);
   const consentEvent = (await consentCreate.json()).data.event;
   const consentInvitation = inspectSqlite((db) => db.prepare("SELECT id FROM event_invitations WHERE eventId = ?").get(consentEvent.id));
+  const listedBeforeRemoval = await request("/api/invitations?direction=received", "GET", annaCookie);
+  await expectStatus(listedBeforeRemoval, 200);
+  assert((await listedBeforeRemoval.json()).data.invitations.some((item) => item.id === consentInvitation.id));
+
   const removeConnection = new Database(database);
   removeConnection.prepare("UPDATE social_relationships SET status = 'removed' WHERE pairKey = ?").run("usr_anna:usr_maria");
   removeConnection.close();
+  for (const [direction, cookie] of [["received", annaCookie], ["sent", mariaCookie]]) {
+    const listed = await request(`/api/invitations?direction=${direction}`, "GET", cookie);
+    await expectStatus(listed, 200);
+    const entries = (await listed.json()).data.invitations;
+    assert(!entries.some((item) => item.id === consentInvitation.id));
+    assert(entries.some((item) => item.eventId === event.id && item.status === "accepted"));
+  }
+  const eventAfterRemoval = await request(`/api/events/${consentEvent.id}`, "GET", annaCookie);
+  await expectStatus(eventAfterRemoval, 200);
+  assert.equal((await eventAfterRemoval.json()).data.event.viewerStatus, "none");
+  const listAfterRemoval = await request("/api/events?scope=upcoming", "GET", annaCookie);
+  await expectStatus(listAfterRemoval, 200);
+  assert.equal((await listAfterRemoval.json()).data.events.find((item) => item.id === consentEvent.id).viewerStatus, "none");
   const noLongerConnected = await request(`/api/invitations/${consentInvitation.id}/respond`, "POST", annaCookie, { action: "accept" });
   await expectStatus(noLongerConnected, 403);
   assert.equal((await noLongerConnected.json()).error.code, "NOT_CONNECTED");
@@ -252,7 +269,7 @@ try {
   const finalEvents = await request("/api/events?scope=upcoming", "GET", annaCookie);
   await expectStatus(finalEvents, 200);
   assert.equal((await finalEvents.json()).data.events.find((item) => item.id === event.id).participantCount, 2);
-  console.log("PASS invitation/event HTTP: create payload persistence, recipient authorization, origin, acceptance, idempotency, capacity, expiry, refreshed lists and SQLite state");
+  console.log("PASS invitation/event HTTP: create payload persistence, recipient authorization, origin, acceptance, idempotency, capacity, expiry, inactive contacts, refreshed lists and SQLite state");
 } finally {
   if (app && app.exitCode === null) {
     const exited = once(app, "exit");

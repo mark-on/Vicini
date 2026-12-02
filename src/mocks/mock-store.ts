@@ -1,3 +1,4 @@
+import { EVENT_CREATION_DATE_MESSAGE, isEventCreationDateAllowed } from "@/lib/event-date";
 import {
   ConfirmProposalResponseSchema,
   CreateEventRequestSchema,
@@ -281,6 +282,9 @@ export function createMockEvent(
     );
   }
   const input = parsed.data;
+  if (!isEventCreationDateAllowed(new Date(input.startsAt))) {
+    throw new DemoMockError(EVENT_CREATION_DATE_MESSAGE, 409, "EVENT_ALREADY_STARTED");
+  }
   const venue = getPublicVenueById(input.venueId);
   if (!venue) {
     throw new DemoMockError(

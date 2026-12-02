@@ -32,6 +32,7 @@ import { VicMascot } from "@/components/ui/ViciniBrand";
 import { ConfirmDialog, ErrorBanner } from "@/components/ui/Primitives";
 import { ProposalCard } from "./ProposalCard";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
+import { EVENT_CREATION_DATE_MESSAGE, minimumEventDate } from "@/lib/event-date";
 import { routeVicMessage } from "@/lib/vic-intent";
 import {
   addDaysToDateStr,
@@ -272,7 +273,7 @@ export function VicAssistantView() {
   const quickDateChoices = useMemo(() => {
     const now = new Date();
     const today = getRomeDateParts(now);
-    const tomorrow = addDaysToDateStr(today.dateStr, 1);
+    const tomorrow = minimumEventDate(now);
     const dayAfter = addDaysToDateStr(today.dateStr, 2);
     const saturday = resolveItalianDate("sabato", now) ?? dayAfter;
     const sunday = resolveItalianDate("domenica", now) ?? dayAfter;
@@ -353,6 +354,10 @@ export function VicAssistantView() {
     const current = vicConversation.activeEventDraft;
     if (!current || current.status === "created" || creatingDraft) return;
     setError(null);
+    if (patch.dateStr && patch.dateStr < minimumEventDate()) {
+      setError(EVENT_CREATION_DATE_MESSAGE);
+      return;
+    }
 
     const updated: VicEventDraftState = {
       ...current,
@@ -770,13 +775,13 @@ export function VicAssistantView() {
       }
 
       if (routed.draftAction === "start") {
-        const { draft, rejectedPrivateVenue } = createDraftFromRequest(
+        const { draft, rejectedPrivateVenue, rejectedDate } = createDraftFromRequest(
           trimmed,
           connections,
         );
-        const replyText = buildDraftAssistantReply(draft, {
-          rejectedPrivateVenue,
-        });
+        const replyText = rejectedDate
+          ? EVENT_CREATION_DATE_MESSAGE
+          : buildDraftAssistantReply(draft, { rejectedPrivateVenue });
         const replyId = nextVicMessageId("vic_draft");
         appendMessages(
           [
@@ -797,14 +802,13 @@ export function VicAssistantView() {
       // draftAction === "update"
       const currentDraft = vicConversation.activeEventDraft;
       if (currentDraft) {
-        const { draft: updatedDraft, updated, rejectedPrivateVenue } =
+        const { draft: updatedDraft, updated, rejectedPrivateVenue, rejectedDate } =
           applyDraftCorrection(currentDraft, trimmed, connections);
 
-        if (updated || rejectedPrivateVenue) {
-          const replyText = buildDraftAssistantReply(updatedDraft, {
-            rejectedPrivateVenue,
-            wasCorrection: true,
-          });
+        if (updated || rejectedPrivateVenue || rejectedDate) {
+          const replyText = rejectedDate
+            ? EVENT_CREATION_DATE_MESSAGE
+            : buildDraftAssistantReply(updatedDraft, { rejectedPrivateVenue, wasCorrection: true });
           const replyId = nextVicMessageId("vic_draft");
           appendMessages(
             [
@@ -1147,13 +1151,14 @@ export function VicAssistantView() {
                             <input
                               id="vic-draft-date"
                               type="date"
+                              min={minimumEventDate()}
                               value={customDateVal}
                               onChange={(e) => setCustomDateVal(e.target.value)}
                               className="min-h-[46px] flex-1 rounded-2xl border border-[#CFCBC0] bg-white px-3 text-[16px]"
                             />
                             <button
                               type="button"
-                              disabled={!customDateVal}
+                              disabled={customDateVal < minimumEventDate()}
                               onClick={() => {
                                 if (!customDateVal) return;
                                 applyInlineDraftPatch(

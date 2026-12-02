@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, ne, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { ConnectionsListResponse, EventInvitationDTO, InvitationDirection, RequestConnectionResponse, RespondConnectionResponse, RespondInvitationResponse } from "../contracts/social";
 import { getDb, type Db } from "../db/client";
 import { events, interests, invitations, profiles, relationships, users, venues } from "../db/schema";
-import { changeParticipation, pairKey } from "./events";
+import { changeParticipation, hasActiveInvitationContact, pairKey } from "./events";
 import { ApiError } from "./http";
 
 const inviter = alias(users, "inviter");
@@ -20,7 +20,11 @@ export function invitationsFor(db: Db, actor: string, direction: InvitationDirec
     respondedAt: invitations.respondedAt,
   }).from(invitations).innerJoin(events, eq(events.id, invitations.eventId)).innerJoin(venues, eq(venues.id, events.venueId))
     .innerJoin(inviter, eq(inviter.id, invitations.inviterId)).innerJoin(invitee, eq(invitee.id, invitations.inviteeId))
-    .where(and(eq(direction === "sent" ? invitations.inviterId : invitations.inviteeId, actor), eventId ? eq(events.id, eventId) : undefined))
+    .where(and(
+      eq(direction === "sent" ? invitations.inviterId : invitations.inviteeId, actor),
+      eventId ? eq(events.id, eventId) : undefined,
+      or(ne(invitations.status, "pending"), hasActiveInvitationContact(db)),
+    ))
     .orderBy(invitations.createdAt, invitations.id).all();
 }
 

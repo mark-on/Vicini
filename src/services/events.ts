@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, sql } from "drizzle-orm";
 import type { CreateEventRequest, CreateEventResponse, EventDetailDTO, EventListQuery, EventListResponse, EventParticipationResponse, EventSummaryDTO } from "../contracts/events";
 import { DEFAULT_CITY_MAP_CENTER, PUBLIC_NEIGHBORHOOD_MAP_CENTERS } from "../contracts/taxonomy";
 import type { SessionUserDTO } from "../contracts/session";
 import { getDb, type Db } from "../db/client";
 import { events, invitations, participations, profiles, relationships, users, venues } from "../db/schema";
+import { EVENT_CREATION_DATE_MESSAGE, isEventCreationDateAllowed } from "../lib/event-date";
 import { ApiError } from "./http";
 
 function eventRows(db: Db) {
@@ -26,13 +27,19 @@ function summary(row: EventRow, actor: string, roster: { userId: string }[], inv
   };
 }
 
+export function hasActiveInvitationContact(db: Db) {
+  const key = sql<string>`min(${invitations.inviterId}, ${invitations.inviteeId}) || ':' || max(${invitations.inviterId}, ${invitations.inviteeId})`;
+  return exists(db.select({ id: relationships.id }).from(relationships)
+    .where(and(eq(relationships.pairKey, key), eq(relationships.status, "accepted"))));
+}
+
 export function listEvents(actor: SessionUserDTO, query: EventListQuery): EventListResponse {
   const db = getDb();
   const now = new Date().toISOString();
   const participants = db.select({ eventId: participations.eventId, userId: participations.userId })
     .from(participations).where(inArray(participations.status, ["joined", "attended"])).all();
   const pending = new Set(db.select({ eventId: invitations.eventId }).from(invitations)
-    .where(and(eq(invitations.inviteeId, actor.userId), eq(invitations.status, "pending"))).all().map((row) => row.eventId));
+    .where(and(eq(invitations.inviteeId, actor.userId), eq(invitations.status, "pending"), hasActiveInvitationContact(db))).all().map((row) => row.eventId));
   const rosters = new Map<string, { userId: string }[]>();
   for (const participant of participants) {
     const roster = rosters.get(participant.eventId) ?? [];
@@ -76,7 +83,7 @@ export function eventDetail(actor: string, id: string, db: Db = getDb()): EventD
     .where(and(eq(participations.eventId, id), inArray(participations.status, ["joined", "attended"])))
     .orderBy(asc(users.id)).all();
   const invited = db.select({ id: invitations.id }).from(invitations)
-    .where(and(eq(invitations.eventId, id), eq(invitations.inviteeId, actor), eq(invitations.status, "pending"))).get();
+    .where(and(eq(invitations.eventId, id), eq(invitations.inviteeId, actor), eq(invitations.status, "pending"), hasActiveInvitationContact(db))).get();
   return { ...summary(row, actor, roster, !!invited), description: row.events.description,
     organizerDisplayName: row.users.displayName,
     visibleParticipants: roster.filter((p) => p.visible).map(({ userId, displayName }) => ({ userId, displayName })) };
@@ -91,7 +98,9 @@ export function insertEvent(db: Db, actor: string, request: CreateEventRequest, 
   if (!venue) throw new ApiError("INVALID_VENUE", "Scegli una sede pubblica disponibile.");
   const startsAt = new Date(request.startsAt).toISOString();
   const endsAt = new Date(request.endsAt).toISOString();
-  if (startsAt <= now) throw new ApiError("EVENT_ALREADY_STARTED", "Scegli un orario futuro.");
+  if (!isEventCreationDateAllowed(new Date(startsAt), new Date(now))) {
+    throw new ApiError("EVENT_ALREADY_STARTED", EVENT_CREATION_DATE_MESSAGE);
+  }
   const invitees = [...new Set(request.inviteConnectionIds ?? [])];
   if (invitees.length + 1 > request.maxParticipants) throw new ApiError("VALIDATION_ERROR", "Aumenta i posti o riduci gli invitati.");
   for (const inviteeId of invitees) {
