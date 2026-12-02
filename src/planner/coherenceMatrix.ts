@@ -22,6 +22,21 @@ export function getEffectiveNoveltyPreference(
   );
 }
 
+export function isSocialExpansionObjective(
+  plannerContext: PlannerContextDTO,
+): boolean {
+  return (
+    plannerContext.objective.objectiveType === "meet_new_people_via_activity" ||
+    plannerContext.objective.socialGoal === "meet_new_people_via_events"
+  );
+}
+
+export function isHobbyExplorationObjective(
+  plannerContext: PlannerContextDTO,
+): boolean {
+  return plannerContext.objective.socialGoal === "explore_hobbies";
+}
+
 export function getEffectiveMaxSelections(
   plannerContext: PlannerContextDTO,
 ): number {
@@ -201,7 +216,7 @@ export function checkBalanceGoalCoherence(
           };
 
     case "EXPAND_SOCIAL_CIRCLE":
-      return option.optionType === "discoverable_person" ||
+      return option.optionType === "existing_event" &&
         hasFact(
           citedItems,
           "NEW_PEOPLE_OPPORTUNITY",
@@ -212,7 +227,7 @@ export function checkBalanceGoalCoherence(
             valid: false,
             code: "BALANCE_GOAL_UNSUPPORTED_EXPAND",
             message:
-              "EXPAND_SOCIAL_CIRCLE requires discoverable_person, NEW_PEOPLE_OPPORTUNITY, or MUTUAL_CONNECTION_BRIDGE.",
+              "EXPAND_SOCIAL_CIRCLE requires an existing_event citing NEW_PEOPLE_OPPORTUNITY or MUTUAL_CONNECTION_BRIDGE.",
           };
 
     case "GENTLE_NOVELTY": {

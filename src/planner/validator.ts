@@ -36,14 +36,24 @@ export type DecisionValidationResult =
       failures: ValidationFailure[];
     };
 
+function isSupportedEventOptionType(optionType: string): boolean {
+  return (
+    optionType === "existing_event" || optionType === "neighbor_activity_bundle"
+  );
+}
+
+function isSupportedEventTargetType(targetType: string): boolean {
+  return (
+    targetType === "existing_event" || targetType === "neighbor_activity_draft"
+  );
+}
+
 function isTargetTypeCompatible(
   optionType: CandidateOption["optionType"],
   targetType: ServerHydrationTarget["targetType"],
 ): boolean {
   return (
     (optionType === "existing_event" && targetType === "existing_event") ||
-    (optionType === "discoverable_person" &&
-      targetType === "discoverable_person") ||
     (optionType === "neighbor_activity_bundle" &&
       targetType === "neighbor_activity_draft")
   );
@@ -89,8 +99,6 @@ function checkLiveTargetConstraints(
       }
       return null;
     }
-    case "discoverable_person":
-      return null;
     case "neighbor_activity_draft": {
       const draft = target.activityDraft;
       if (!getPublicVenueById(draft.venueId)) {
@@ -121,12 +129,17 @@ function checkLiveTargetConstraints(
       }
       return null;
     }
+    default:
+      return {
+        code: "UNSUPPORTED_PERSON_PROPOSAL",
+        message: "Only event and activity targets are permitted.",
+      };
   }
 }
 
 /**
  * Returns a PlannerContextDTO pruned to only options whose server-side
- * hydration target is present, compatible, and passes live target constraints.
+ * hydration target is present, compatible, event-centered, and passes live target constraints.
  * Used before deterministic fallback so stale rank-#1 options do not mask valid alternatives.
  */
 export function pruneInvalidOptionsForFallback(
@@ -143,8 +156,10 @@ export function pruneInvalidOptionsForFallback(
 
   const validOptions = envelope.plannerContext.feasibleOptions.filter(
     (option) => {
+      if (!isSupportedEventOptionType(option.optionType)) return false;
       const target = envelope.pseudonymMap[option.optionToken];
       if (!target) return false;
+      if (!isSupportedEventTargetType(target.targetType)) return false;
       if (!isTargetTypeCompatible(option.optionType, target.targetType)) {
         return false;
       }
@@ -228,6 +243,17 @@ export function validateDecision(
       failures.push({
         code: "MISSING_PSEUDONYM_TARGET",
         message: `optionToken '${selection.optionToken}' is missing from server pseudonymMap.`,
+      });
+      continue;
+    }
+
+    if (
+      !isSupportedEventOptionType(option.optionType) ||
+      !isSupportedEventTargetType(target.targetType)
+    ) {
+      failures.push({
+        code: "UNSUPPORTED_PERSON_PROPOSAL",
+        message: `Option '${selection.optionToken}' is not a supported event or activity proposal.`,
       });
       continue;
     }

@@ -39,9 +39,8 @@ function defaultEmptyReasonForObjective(
   objectiveType: ServerPlanningEnvelope["plannerContext"]["objective"]["objectiveType"],
 ): EmptyReasonCode {
   switch (objectiveType) {
-    case "discover_people":
-      return "NO_DISCOVERABLE_PEOPLE";
     case "organize_neighbors_activity":
+    case "maintain_relationships":
       return "NO_CONSENTED_NEIGHBORS";
     default:
       return "NO_UPCOMING_EVENTS";
@@ -150,31 +149,7 @@ export function hydrateOrganizationPlan(
           },
         }),
       );
-    } else if (target.targetType === "discoverable_person") {
-      proposals.push({
-        ...commonBase,
-        proposalType: "discoverable_person",
-        requiresConfirmationAction: "request_connection",
-        person: target.person,
-      });
-      persistableRecords.push(
-        PersistableProposalRecordSchema.parse({
-          proposalId,
-          envelopeId: envelope.envelopeId,
-          ownerUserId: envelope.sessionUserId,
-          objectiveType: envelope.plannerContext.objective.objectiveType,
-          proposalType: "discoverable_person",
-          requiresConfirmationAction: "request_connection",
-          stateFingerprint: envelope.stateFingerprint,
-          createdAt: envelope.createdAt,
-          expiresAt: envelope.expiresAt,
-          authoritativeTarget: {
-            action: "request_connection",
-            targetUserId: target.targetUserId,
-          },
-        }),
-      );
-    } else {
+    } else if (target.targetType === "neighbor_activity_draft") {
       const draft = target.activityDraft;
       proposals.push({
         ...commonBase,
@@ -207,6 +182,10 @@ export function hydrateOrganizationPlan(
             participantSnapshots: target.participantRevalidationSnapshots,
           },
         }),
+      );
+    } else {
+      throw new Error(
+        "Unsupported non-event hydration target rejected by event-centered hydrator.",
       );
     }
   }

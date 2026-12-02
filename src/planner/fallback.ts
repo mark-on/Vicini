@@ -10,6 +10,8 @@ import type {
 import {
   getEffectiveMaxSelections,
   getEffectiveNoveltyPreference,
+  isHobbyExplorationObjective,
+  isSocialExpansionObjective,
 } from "./coherenceMatrix";
 
 function findEvidence(
@@ -89,8 +91,19 @@ function pickCoherentBalanceGoal(
   plannerContext: PlannerContextDTO,
 ): { goal: BalanceGoalCode; requiredEvidence?: EvidenceItemDTO } | null {
   const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
+  const socialExpansion = isSocialExpansionObjective(plannerContext);
 
   if (option.optionType === "neighbor_activity_bundle") {
+    if (plannerContext.objective.objectiveType === "maintain_relationships") {
+      const maintainEv = findEvidence(
+        option,
+        "RELATIONSHIP_MAINTENANCE_DUE",
+        "FAMILIAR_FACE_PRESENT",
+      );
+      if (maintainEv) {
+        return { goal: "MAINTAIN_RELATIONSHIPS", requiredEvidence: maintainEv };
+      }
+    }
     const groupEv = findEvidence(
       option,
       "GROUP_SLOT_COMPATIBILITY",
@@ -103,8 +116,26 @@ function pickCoherentBalanceGoal(
     return { goal: "MAINTAIN_RELATIONSHIPS" };
   }
 
-  if (option.optionType === "discoverable_person") {
-    return { goal: "EXPAND_SOCIAL_CIRCLE" };
+  if (socialExpansion) {
+    const expandEv = findEvidence(
+      option,
+      "NEW_PEOPLE_OPPORTUNITY",
+      "MUTUAL_CONNECTION_BRIDGE",
+    );
+    if (expandEv) {
+      return { goal: "EXPAND_SOCIAL_CIRCLE", requiredEvidence: expandEv };
+    }
+  }
+
+  if (plannerContext.objective.objectiveType === "maintain_relationships") {
+    const maintainEv = findEvidence(
+      option,
+      "RELATIONSHIP_MAINTENANCE_DUE",
+      "FAMILIAR_FACE_PRESENT",
+    );
+    if (maintainEv) {
+      return { goal: "MAINTAIN_RELATIONSHIPS", requiredEvidence: maintainEv };
+    }
   }
 
   const dqOrBridge = findEvidence(
@@ -172,11 +203,19 @@ export function deterministicFallbackOrganizer(
 ): LLMDecisionDTO {
   const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
   const effectiveMaxSelections = getEffectiveMaxSelections(plannerContext);
+  const socialExpansion = isSocialExpansionObjective(plannerContext);
+  const hobbyExploration = isHobbyExplorationObjective(plannerContext);
   const isLowPressure =
     plannerContext.userProfileSummary.socialActivityPace === "low" ||
     plannerContext.userProfileSummary.recentDeclineCount >= 3;
 
-  const sorted = [...plannerContext.feasibleOptions].sort((a, b) => {
+  const eventOptions = plannerContext.feasibleOptions.filter(
+    (opt) =>
+      opt.optionType === "existing_event" ||
+      opt.optionType === "neighbor_activity_bundle",
+  );
+
+  const sorted = [...eventOptions].sort((a, b) => {
     if (effectiveNovelty === "familiar" && a.noveltyBucket !== b.noveltyBucket) {
       return a.noveltyBucket === "familiar" ? -1 : 1;
     }
@@ -191,11 +230,33 @@ export function deterministicFallbackOrganizer(
         return aCalm ? -1 : 1;
       }
     }
+    if (socialExpansion) {
+      const aExpand = Boolean(
+        findEvidence(a, "NEW_PEOPLE_OPPORTUNITY", "MUTUAL_CONNECTION_BRIDGE"),
+      );
+      const bExpand = Boolean(
+        findEvidence(b, "NEW_PEOPLE_OPPORTUNITY", "MUTUAL_CONNECTION_BRIDGE"),
+      );
+      if (aExpand !== bExpand) {
+        return aExpand ? -1 : 1;
+      }
+    }
     const aHasDq = Boolean(findEvidence(a, "DAILY_QUESTION_ALIGNMENT"));
     const bHasDq = Boolean(findEvidence(b, "DAILY_QUESTION_ALIGNMENT"));
 
     if (effectiveNovelty !== "familiar" && aHasDq !== bHasDq) {
       return aHasDq ? -1 : 1;
+    }
+    if (hobbyExploration && effectiveNovelty !== "familiar") {
+      const aHobby =
+        a.noveltyBucket === "stretch" ||
+        Boolean(findEvidence(a, "GENTLE_AFFINITY_BRIDGE"));
+      const bHobby =
+        b.noveltyBucket === "stretch" ||
+        Boolean(findEvidence(b, "GENTLE_AFFINITY_BRIDGE"));
+      if (aHobby !== bHobby) {
+        return aHobby ? -1 : 1;
+      }
     }
     return a.engineRank - b.engineRank;
   });
