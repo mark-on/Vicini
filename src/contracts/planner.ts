@@ -4,14 +4,9 @@ import {
   EventParticipationResponseSchema,
   EventSummaryDTOSchema,
 } from "./events";
-import {
-  DiscoverablePersonDTOSchema,
-  EventInvitationDTOSchema,
-  RequestConnectionResponseSchema,
-} from "./social";
+import { EventInvitationDTOSchema } from "./social";
 import {
   AccessibilityTagSchema,
-  AgeRangeSchema,
   InterestTagSchema,
   IsoTimestampSchema,
   NeighborhoodSchema,
@@ -28,15 +23,46 @@ import {
 // 1. Client -> POST /api/planner/organize (OrganizeRequestDTO)
 // ============================================================================
 
+/**
+ * Executable MVP planner objectives (event-centered social discovery:
+ * PERSON -> EVENT <- PERSON). Direct person-to-person matchmaking
+ * (`discover_people`) is retired and rejected by schema validation.
+ */
 export const OBJECTIVE_TYPES = [
   "discover_activities",
-  "discover_people",
   "organize_neighbors_activity",
   "maintain_relationships",
   "meet_new_people_via_activity",
 ] as const;
 export const ObjectiveTypeSchema = z.enum(OBJECTIVE_TYPES);
 export type ObjectiveType = z.infer<typeof ObjectiveTypeSchema>;
+
+/**
+ * Optional social-expansion goal refining `discover_activities` without
+ * introducing person-to-person matchmaking.
+ */
+export const SOCIAL_DISCOVERY_GOALS = [
+  "balanced_activities",
+  "explore_hobbies",
+  "meet_new_people_via_events",
+] as const;
+export const SocialDiscoveryGoalSchema = z.enum(SOCIAL_DISCOVERY_GOALS);
+export type SocialDiscoveryGoal = z.infer<typeof SocialDiscoveryGoalSchema>;
+
+/**
+ * Closed-world domain-restriction and conversational intent classification
+ * used by Vic's unified voice/text chat router.
+ */
+export const VIC_INTENT_KINDS = [
+  "organize_request",
+  "refine_previous",
+  "explain_proposals",
+  "app_help",
+  "clarification_needed",
+  "out_of_domain",
+] as const;
+export const VicIntentKindSchema = z.enum(VIC_INTENT_KINDS);
+export type VicIntentKind = z.infer<typeof VicIntentKindSchema>;
 
 export const PREFERRED_DAY_GROUPS = ["weekday", "weekend", "any"] as const;
 export const PreferredDayGroupSchema = z.enum(PREFERRED_DAY_GROUPS);
@@ -45,6 +71,7 @@ export type PreferredDayGroup = z.infer<typeof PreferredDayGroupSchema>;
 export const UserSocialObjectiveSchema = z
   .object({
     objectiveType: ObjectiveTypeSchema,
+    socialGoal: SocialDiscoveryGoalSchema.optional(),
     noveltyOverride: NoveltyPreferenceSchema.optional(),
     preferredDayGroup: PreferredDayGroupSchema.optional().default("any"),
     strictTimeConstraint: z.boolean().optional().default(false),
@@ -292,20 +319,6 @@ export const ExistingEventSignalsSchema = z
   .strict();
 export type ExistingEventSignals = z.infer<typeof ExistingEventSignalsSchema>;
 
-export const DiscoverablePersonSignalsSchema = z
-  .object({
-    sharedInterestTags: z.array(InterestTagSchema),
-    affineInterestTags: z.array(InterestTagSchema),
-    overlappingSlotCount: z.number().int().min(0),
-    mutualConnectionsCount: z.number().int().min(0),
-    sharedPastEventsCount: z.number().int().min(0),
-    ageRangeCode: AgeRangeSchema,
-  })
-  .strict();
-export type DiscoverablePersonSignals = z.infer<
-  typeof DiscoverablePersonSignalsSchema
->;
-
 export const NeighborActivityBundleSignalsSchema = z
   .object({
     invitedCount: z.number().int().min(1).max(4),
@@ -340,15 +353,6 @@ export const CandidateOptionSchema = z.discriminatedUnion("optionType", [
       categoryTag: InterestTagSchema,
       timeWindowCode: TimeWindowCodeSchema,
       optionSignals: ExistingEventSignalsSchema,
-    })
-    .strict(),
-  z
-    .object({
-      ...CandidateOptionBaseFields,
-      optionType: z.literal("discoverable_person"),
-      categoryTag: InterestTagSchema.optional(),
-      timeWindowCode: TimeWindowCodeSchema.optional(),
-      optionSignals: DiscoverablePersonSignalsSchema,
     })
     .strict(),
   z
@@ -477,13 +481,6 @@ export const ServerHydrationTargetSchema = z.discriminatedUnion("targetType", [
     .strict(),
   z
     .object({
-      targetType: z.literal("discoverable_person"),
-      targetUserId: z.string().min(1),
-      person: DiscoverablePersonDTOSchema,
-    })
-    .strict(),
-  z
-    .object({
       targetType: z.literal("neighbor_activity_draft"),
       draftId: z.string().min(1),
       timeWindowCode: TimeWindowCodeSchema,
@@ -499,7 +496,6 @@ export type ServerHydrationTarget = z.infer<typeof ServerHydrationTargetSchema>;
 
 export const EMPTY_REASON_CODES = [
   "NO_UPCOMING_EVENTS",
-  "NO_DISCOVERABLE_PEOPLE",
   "NO_CONSENTED_NEIGHBORS",
   "NO_COMPATIBLE_TIME_SLOTS",
   "CONSTRAINTS_TOO_NARROW",
@@ -608,7 +604,6 @@ export type FallbackReasonCode = z.infer<typeof FallbackReasonCodeSchema>;
 
 export const CONFIRMATION_ACTIONS = [
   "join_event",
-  "request_connection",
   "create_and_invite_event",
 ] as const;
 export const ConfirmationActionSchema = z.enum(CONFIRMATION_ACTIONS);
@@ -631,14 +626,6 @@ export const HydratedProposalDTOSchema = z.discriminatedUnion("proposalType", [
       proposalType: z.literal("existing_event"),
       requiresConfirmationAction: z.literal("join_event"),
       event: EventSummaryDTOSchema,
-    })
-    .strict(),
-  z
-    .object({
-      ...HydratedProposalBaseFields,
-      proposalType: z.literal("discoverable_person"),
-      requiresConfirmationAction: z.literal("request_connection"),
-      person: DiscoverablePersonDTOSchema,
     })
     .strict(),
   z
@@ -773,13 +760,6 @@ export const ConfirmProposalResponseSchema = z.discriminatedUnion("action", [
   z
     .object({
       ...ConfirmProposalResponseBaseFields,
-      action: z.literal("request_connection"),
-      connectionRequest: RequestConnectionResponseSchema,
-    })
-    .strict(),
-  z
-    .object({
-      ...ConfirmProposalResponseBaseFields,
       action: z.literal("create_and_invite_event"),
       createdEvent: CreateEventResponseSchema,
       invitations: z.array(EventInvitationDTOSchema).min(1).max(4),
@@ -800,12 +780,6 @@ export const PersistableProposalTargetSchema = z.discriminatedUnion("action", [
     .object({
       action: z.literal("join_event"),
       eventId: z.string().min(1),
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal("request_connection"),
-      targetUserId: z.string().min(1),
     })
     .strict(),
   z
@@ -837,11 +811,7 @@ export const PersistableProposalRecordSchema = z
     envelopeId: z.string().regex(/^ctx_[a-zA-Z0-9_-]+$/),
     ownerUserId: z.string().min(1),
     objectiveType: ObjectiveTypeSchema,
-    proposalType: z.enum([
-      "existing_event",
-      "discoverable_person",
-      "neighbor_activity_draft",
-    ]),
+    proposalType: z.enum(["existing_event", "neighbor_activity_draft"]),
     requiresConfirmationAction: ConfirmationActionSchema,
     stateFingerprint: z.string().min(8),
     createdAt: IsoTimestampSchema,
@@ -860,7 +830,6 @@ export const PersistableProposalRecordSchema = z
     }
     const expectedActionByType = {
       existing_event: "join_event",
-      discoverable_person: "request_connection",
       neighbor_activity_draft: "create_and_invite_event",
     } as const;
     if (

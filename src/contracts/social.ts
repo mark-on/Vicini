@@ -145,21 +145,3 @@ export const RespondConnectionResponseSchema = z
 export type RespondConnectionResponse = z.infer<
   typeof RespondConnectionResponseSchema
 >;
-
-/**
- * Hydrated consented profile for Mode B People Discovery (`discover_people`).
- * Never returned for users with `discoverable === false`.
- */
-export const DiscoverablePersonDTOSchema = z
-  .object({
-    userId: z.string().min(1),
-    displayName: z.string().min(1).max(80),
-    ageRange: AgeRangeSchema,
-    neighborhood: NeighborhoodSchema,
-    bioIt: z.string().max(240),
-    sharedInterests: z.array(InterestTagSchema),
-    mutualConnectionsCount: z.number().int().min(0),
-    sharedPastEventsCount: z.number().int().min(0),
-  })
-  .strict();
-export type DiscoverablePersonDTO = z.infer<typeof DiscoverablePersonDTOSchema>;
