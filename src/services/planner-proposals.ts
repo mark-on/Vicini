@@ -9,10 +9,16 @@ import { overlapsEnrollment, timeWindow } from "../engine/availability";
 import { declaredSlot } from "../engine/constraints";
 import { changeParticipation, eventDetail, insertEvent } from "./events";
 import { ApiError } from "./http";
-import { insertConnection, invitationsFor } from "./social";
+import { invitationsFor } from "./social";
 
 function stale(): never {
   throw new ApiError("PROPOSAL_STALE", "La proposta è cambiata. Chiedine una aggiornata.");
+}
+
+function isRetiredPersonProposal(snapshot: unknown) {
+  if (!snapshot || typeof snapshot !== "object") return false;
+  const record = snapshot as { proposalType?: unknown; authoritativeTarget?: { action?: unknown } };
+  return record.proposalType === "discoverable_person" || record.authoritativeTarget?.action === "request_connection";
 }
 
 function revalidateGroup(db: Db, actor: string, target: Extract<PersistableProposalTarget, { action: "create_and_invite_event" }>, now: string) {
@@ -69,6 +75,9 @@ export const plannerProposalService: PlannerProposalService = {
       const person = tx.select().from(users).innerJoin(profiles, eq(profiles.userId, users.id))
         .where(and(eq(users.id, actor), eq(users.role, "senior"))).get();
       if (!person) throw new ApiError("FORBIDDEN_ROLE", "La conferma è riservata ai partecipanti.");
+      if (isRetiredPersonProposal(row.snapshot)) {
+        throw new ApiError("PROPOSAL_STALE", "Questa proposta di connessione non è più confermabile. Gestisci i contatti dalla sezione Connessioni.");
+      }
       if (row.status === "confirmed" && row.result) return { ...row.result, idempotentReplay: true };
       const now = new Date().toISOString();
       if (now >= row.expiresAt) throw new ApiError("PROPOSAL_EXPIRED", "La proposta è scaduta.");
@@ -87,9 +96,6 @@ export const plannerProposalService: PlannerProposalService = {
           result = { ...base, action: target.action, participation: changeParticipation(tx, actor, target.eventId, "joined", now) };
           break;
         }
-        case "request_connection":
-          result = { ...base, action: target.action, connectionRequest: insertConnection(tx, actor, target.targetUserId, now) };
-          break;
         case "create_and_invite_event": {
           const { startsAt, endsAt, invitees } = revalidateGroup(tx, actor, target, now);
           const createdEvent = insertEvent(tx, actor, { venueId: target.venueId, title: target.title, description: target.description,
