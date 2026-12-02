@@ -15,6 +15,7 @@ import {
   GeminiOrganizerClient,
   listAvailableGeminiModels,
   normalizeGeminiModelId,
+  normalizeGeminiThinkingLevel,
   selectRecommendedFlashModel,
 } from "./llmClient";
 import { organizeFromEnvelope } from "./organizer";
@@ -440,9 +441,13 @@ async function main(): Promise<void> {
   }
 
   // 2. Live structured output smoke tests across all 3 social strategies (synthetic data ONLY)
+  const configuredThinkingLevel =
+    normalizeGeminiThinkingLevel(process.env.VICINI_LLM_THINKING_LEVEL) ??
+    normalizeGeminiThinkingLevel(process.env.LLM_THINKING_LEVEL);
   const client = new GeminiOrganizerClient({
     apiKey,
     model: activeModelId,
+    thinkingLevel: configuredThinkingLevel,
     timeoutMs: 5000,
   });
 

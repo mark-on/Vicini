@@ -24,10 +24,19 @@ export interface LLMDecisionClient {
   decide(plannerContext: PlannerContextDTO): Promise<LLMProviderCallResult>;
 }
 
+export const GEMINI_THINKING_LEVELS = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+] as const;
+export type GeminiThinkingLevel = (typeof GEMINI_THINKING_LEVELS)[number];
+
 export interface GeminiClientConfig {
   provider?: string;
   apiKey?: string;
   model?: string;
+  thinkingLevel?: GeminiThinkingLevel;
   timeoutMs?: number;
   baseUrl?: string;
   fetchImpl?: typeof fetch;
@@ -88,10 +97,26 @@ export function normalizeGeminiModelId(rawModel?: string): string | undefined {
   return trimmed.startsWith("models/") ? trimmed.slice("models/".length) : trimmed;
 }
 
+export function normalizeGeminiThinkingLevel(
+  rawLevel?: string,
+): GeminiThinkingLevel | undefined {
+  const normalized = rawLevel?.trim().toLowerCase();
+  if (
+    normalized === "minimal" ||
+    normalized === "low" ||
+    normalized === "medium" ||
+    normalized === "high"
+  ) {
+    return normalized;
+  }
+  return undefined;
+}
+
 /**
  * Reads runtime Google Gemini API configuration strictly from server-side
  * environment variables (`VICINI_LLM_PROVIDER`, `VICINI_LLM_MODEL` with
- * `LLM_MODEL` backward-compatible alias, and `GEMINI_API_KEY`).
+ * `LLM_MODEL` backward-compatible alias, optional `VICINI_LLM_THINKING_LEVEL`
+ * with `LLM_THINKING_LEVEL` alias, and `GEMINI_API_KEY`).
  * Honors explicit provider disablement (e.g. `VICINI_LLM_PROVIDER=""` or non-gemini).
  */
 export function readGeminiConfigFromEnv(
@@ -111,6 +136,9 @@ export function readGeminiConfigFromEnv(
     model:
       normalizeGeminiModelId(env.VICINI_LLM_MODEL) ??
       normalizeGeminiModelId(env.LLM_MODEL),
+    thinkingLevel:
+      normalizeGeminiThinkingLevel(env.VICINI_LLM_THINKING_LEVEL) ??
+      normalizeGeminiThinkingLevel(env.LLM_THINKING_LEVEL),
     timeoutMs: DEFAULT_TIMEOUT_MS,
   };
 }
@@ -389,6 +417,7 @@ export class GeminiOrganizerClient implements LLMDecisionClient {
   private readonly provider?: string;
   private readonly apiKey?: string;
   private readonly model?: string;
+  private readonly thinkingLevel?: GeminiThinkingLevel;
   private readonly timeoutMs: number;
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
@@ -403,6 +432,7 @@ export class GeminiOrganizerClient implements LLMDecisionClient {
     this.provider = config.provider?.trim().toLowerCase();
     this.apiKey = config.apiKey?.trim() || undefined;
     this.model = normalizeGeminiModelId(config.model);
+    this.thinkingLevel = normalizeGeminiThinkingLevel(config.thinkingLevel);
     this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.baseUrl = (config.baseUrl ?? DEFAULT_GEMINI_BASE_URL).replace(
       /\/+$/,
@@ -482,6 +512,9 @@ export class GeminiOrganizerClient implements LLMDecisionClient {
       generationConfig: {
         responseMimeType: "application/json",
         responseJsonSchema: prompt.responseJsonSchema,
+        ...(this.thinkingLevel
+          ? { thinkingConfig: { thinkingLevel: this.thinkingLevel } }
+          : {}),
       },
     });
 

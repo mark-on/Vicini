@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -9,26 +9,28 @@ import {
   HeartHandshake,
   Home,
   User,
-  Users,
   X,
 } from "lucide-react";
 import { ViciniLogo, VicMascot } from "@/components/ui/ViciniBrand";
 import { DemoLabel } from "@/components/ui/Primitives";
 import { useApp } from "./AppContext";
-import { getFirstName, getNeighborhoodLabel } from "@/lib/format";
 
-export function SeniorShell({ children }: { children: React.ReactNode }) {
+interface SeniorShellProps {
+  children: React.ReactNode;
+  /**
+   * Locks the shell to 100dvh with an internally scrollable content column so
+   * chat layouts (e.g. /vic) keep their composer above the bottom nav without
+   * ever overlapping conversation content or leaking text behind the nav bar.
+   */
+  fullHeight?: boolean;
+}
+
+export function SeniorShell({
+  children,
+  fullHeight = false,
+}: SeniorShellProps) {
   const pathname = usePathname();
-  const {
-    sessionUser,
-    demoPersonas,
-    isDemoFallback,
-    counts,
-    switchPersona,
-    toast,
-    clearToast,
-  } = useApp();
-  const [personaModalOpen, setPersonaModalOpen] = useState(false);
+  const { isDemoFallback, counts, toast, clearToast } = useApp();
 
   const navItems = [
     { href: "/home", label: "Home", icon: Home },
@@ -44,7 +46,13 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
   ];
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#1A1A1A] flex flex-col">
+    <div
+      className={
+        fullHeight
+          ? "flex h-[100dvh] flex-col overflow-hidden bg-[#FAF9F6] text-[#1A1A1A]"
+          : "flex min-h-screen flex-col bg-[#FAF9F6] text-[#1A1A1A]"
+      }
+    >
       {/* Skip to content link for keyboard accessibility */}
       <a
         href="#main-content"
@@ -53,9 +61,9 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
         Vai al contenuto principale
       </a>
 
-      {/* Top Header */}
-      <header className="sticky top-0 z-40 border-b border-[#E6E2D8] bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-2xl items-center justify-between gap-1.5 min-[380px]:gap-2 px-2.5 min-[380px]:px-4 py-2.5 min-[380px]:py-3">
+      {/* Clean Top Header — zero cramped or truncating controls */}
+      <header className="sticky top-0 z-40 shrink-0 border-b border-[#E6E2D8] bg-white">
+        <div className="mx-auto flex max-w-2xl items-center justify-between gap-2 px-3 min-[380px]:px-4 py-2.5 min-[380px]:py-3">
           <Link
             href="/home"
             aria-label="Vicini — Torna alla pagina iniziale"
@@ -64,45 +72,32 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
             <ViciniLogo compact />
           </Link>
 
-          <div className="flex min-w-0 items-center gap-1.5 min-[380px]:gap-2">
-            {demoPersonas.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => setPersonaModalOpen(true)}
-                aria-label="Cambia persona dimostrativa"
-                className="inline-flex min-h-[48px] min-w-0 items-center gap-1 min-[380px]:gap-2 rounded-2xl border border-[#D8D4C9] bg-[#FAF9F6] px-2 min-[380px]:px-3.5 py-2 text-[14px] min-[380px]:text-[16px] font-bold text-[#0F172A] hover:bg-[#EFECE4] cursor-pointer"
-              >
-                <Users className="h-4 w-4 min-[380px]:h-5 min-[380px]:w-5 shrink-0 text-[#1B5E4A]" aria-hidden="true" />
-                <span className="max-w-[56px] min-[360px]:max-w-[78px] min-[400px]:max-w-[110px] truncate">
-                  {sessionUser ? getFirstName(sessionUser.displayName) : "Profilo"}
-                </span>
-              </button>
-            ) : null}
-
-            <Link
-              href="/caregiver"
-              className="inline-flex min-h-[48px] shrink-0 items-center gap-1 min-[380px]:gap-1.5 rounded-2xl border border-[#C7BDF7] bg-[#EFEAFE] px-2.5 min-[380px]:px-3.5 py-2 text-[14px] min-[380px]:text-[16px] font-bold text-[#2E1065] hover:bg-[#E2D8FC]"
-            >
-              <HeartHandshake className="h-4 w-4 min-[380px]:h-5 min-[380px]:w-5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Area Caregiver</span>
-              <span className="sm:hidden">Caregiver</span>
-            </Link>
-          </div>
+          <Link
+            href="/caregiver"
+            className="inline-flex min-h-[44px] min-[380px]:min-h-[48px] shrink-0 items-center gap-1.5 rounded-2xl border border-[#C7BDF7] bg-[#EFEAFE] px-3 min-[380px]:px-3.5 py-2 text-[15px] min-[380px]:text-[16px] font-bold text-[#2E1065] hover:bg-[#E2D8FC]"
+          >
+            <HeartHandshake
+              className="h-4 w-4 min-[380px]:h-5 min-[380px]:w-5 shrink-0"
+              aria-hidden="true"
+            />
+            <span className="hidden sm:inline">Area Caregiver</span>
+            <span className="sm:hidden">Caregiver</span>
+          </Link>
         </div>
 
         {isDemoFallback ? (
-          <div className="border-t border-[#F5D68E] bg-[#FFFBEB] px-4 py-1.5 text-center">
+          <div className="border-t border-[#F5D68E] bg-[#FFFBEB] px-3 py-1 text-center">
             <DemoLabel text="Modalità demo locale (dati sintetici)" />
           </div>
         ) : null}
       </header>
 
-      {/* Live Toast Notification (anchored above bottom nav so it never overlaps the header or H1) */}
+      {/* Live Toast Notification (anchored cleanly above bottom nav) */}
       {toast ? (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-24 left-1/2 z-[1100] w-[calc(100%-2rem)] max-w-md -translate-x-1/2"
+          className="fixed bottom-28 left-1/2 z-[1100] w-[calc(100%-2rem)] max-w-md -translate-x-1/2"
         >
           <div
             className={`flex items-center justify-between gap-3 rounded-2xl border-2 px-4 py-3 shadow-lg text-[17px] font-bold ${
@@ -129,15 +124,19 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
       {/* Main Content */}
       <main
         id="main-content"
-        className="mx-auto w-full min-w-0 max-w-2xl flex-1 px-3 min-[380px]:px-4 pt-5 pb-32"
+        className={
+          fullHeight
+            ? "mx-auto flex w-full min-w-0 max-w-2xl flex-1 min-h-0 flex-col overflow-hidden px-3 min-[380px]:px-4 pt-3 pb-[108px]"
+            : "mx-auto w-full min-w-0 max-w-2xl flex-1 px-3 min-[380px]:px-4 pt-5 pb-32"
+        }
       >
         {children}
       </main>
 
-      {/* Bottom 5-item Navigation with prominent circular orange Vic mascot button */}
+      {/* Opaque Bottom 5-item Navigation with prominent circular orange Vic mascot button */}
       <nav
         aria-label="Navigazione principale Senior"
-        className="fixed bottom-0 left-0 right-0 z-50 border-t border-[#E2DED4] bg-white/98 shadow-[0_-4px_20px_rgba(15,23,42,0.08)]"
+        className="fixed bottom-0 left-0 right-0 z-50 border-t border-[#E2DED4] bg-white shadow-[0_-4px_20px_rgba(15,23,42,0.08)]"
       >
         <div className="mx-auto grid max-w-2xl grid-cols-5 items-end px-1 min-[380px]:px-2 pt-2 pb-2.5">
           {navItems.map((item) => {
@@ -185,7 +184,10 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
                 }`}
               >
                 <span className="relative">
-                  <IconComponent className="h-5 w-5 min-[360px]:h-6 min-[360px]:w-6" aria-hidden="true" />
+                  <IconComponent
+                    className="h-5 w-5 min-[360px]:h-6 min-[360px]:w-6"
+                    aria-hidden="true"
+                  />
                   {item.badge && item.badge > 0 ? (
                     <span
                       aria-label={`${item.badge} inviti in attesa`}
@@ -203,79 +205,6 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
           })}
         </div>
       </nav>
-
-      {/* Demo Persona Switcher Modal */}
-      {personaModalOpen ? (
-        <div
-          className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/55 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="persona-modal-title"
-        >
-          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-[#DFDBD0] bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="persona-modal-title"
-                  className="text-[22px] font-extrabold text-[#0F172A]"
-                >
-                  Cambia persona demo
-                </h2>
-                <p className="mt-1 text-[16px] text-[#44403C]">
-                  Scegli un profilo sintetico per provare inviti, connessioni e preferenze diverse.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPersonaModalOpen(false)}
-                aria-label="Chiudi elenco persone"
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#F3F1EA] hover:bg-[#E7E4DA] cursor-pointer"
-              >
-                <X className="h-6 w-6" />
-              </button>
-            </div>
-
-            <div className="mt-4 flex flex-col gap-3">
-              {demoPersonas.map((p) => {
-                const isCurrent = sessionUser?.userId === p.userId;
-                return (
-                  <button
-                    key={p.userId}
-                    type="button"
-                    onClick={async () => {
-                      await switchPersona(p.userId);
-                      setPersonaModalOpen(false);
-                    }}
-                    className={`w-full rounded-2xl border-2 p-4 text-left transition-colors cursor-pointer ${
-                      isCurrent
-                        ? "border-[#1B5E4A] bg-[#E6F6EC]"
-                        : "border-[#E4E0D5] bg-white hover:bg-[#FAF9F6]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[19px] font-extrabold text-[#0F172A]">
-                        {p.displayName}
-                      </span>
-                      {isCurrent ? (
-                        <span className="rounded-full bg-[#1B5E4A] px-3 py-1 text-[14px] font-bold text-white">
-                          Attivo
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="mt-1 text-[16px] text-[#44403C]">
-                      {p.neighborhood ? getNeighborhoodLabel(p.neighborhood) : ""}
-                      {p.ageRange ? ` · ${p.ageRange} anni` : ""}
-                    </p>
-                    <p className="mt-1 text-[16px] text-[#292524]">
-                      {p.shortRoleNoteIt}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }

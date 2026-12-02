@@ -24,6 +24,7 @@ import {
 interface EventCardProps {
   event: EventSummaryDTO;
   compact?: boolean;
+  discover?: boolean;
   highlightBadge?: string;
   busy?: boolean;
   onInspect?: (event: EventSummaryDTO) => void;
@@ -34,6 +35,7 @@ interface EventCardProps {
 export function EventCard({
   event,
   compact = false,
+  discover = false,
   highlightBadge,
   busy = false,
   onInspect,
@@ -49,6 +51,55 @@ export function EventCard({
   const timeRange = formatEventTimeRangeIt(event.startsAt, event.endsAt);
   const theme = CATEGORY_THEMES[event.categoryTag];
   const isPast = nowMs !== null ? Date.parse(event.startsAt) <= nowMs : false;
+
+  if (discover) {
+    return (
+      <article className="rounded-3xl border border-[#E2DED4] bg-white p-4 sm:p-5 shadow-[0_2px_8px_rgba(15,23,42,0.04)] space-y-3">
+        <div className="space-y-1.5">
+          <h2 className="text-[21px] font-extrabold leading-snug text-[#0F172A]">
+            {event.title}
+          </h2>
+          <p className="flex items-center gap-2 text-[17px] font-semibold text-[#1A1A1A]">
+            <Calendar className="h-5 w-5 shrink-0 text-[#1B5E4A]" aria-hidden="true" />
+            <span>
+              {dateTile.weekday} {dateTile.dayMonth} · {timeRange}
+            </span>
+          </p>
+          <p className="flex items-start gap-2 text-[17px] text-[#44403C]">
+            <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-[#C8470B]" aria-hidden="true" />
+            <span>
+              {event.venueName} · {getNeighborhoodLabel(event.neighborhood)}
+            </span>
+          </p>
+        </div>
+
+        {event.accessibilityTags.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {event.accessibilityTags.slice(0, 3).map((tag) => (
+              <span
+                key={tag}
+                className="rounded-full bg-[#F3F1EA] px-3 py-1 text-[15px] font-semibold text-[#292524]"
+              >
+                {getAccessibilityLabel(tag)}
+              </span>
+            ))}
+          </div>
+        ) : null}
+
+        {onInspect ? (
+          <div className="pt-0.5">
+            <Button
+              variant="primary"
+              fullWidth
+              onClick={() => onInspect(event)}
+            >
+              Scopri di più
+            </Button>
+          </div>
+        ) : null}
+      </article>
+    );
+  }
 
   if (compact) {
     return (

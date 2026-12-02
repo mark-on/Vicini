@@ -25,7 +25,7 @@ const sharedDefaultClients = new Map<string, GeminiOrganizerClient>();
 
 function getSharedDefaultGeminiClient(): GeminiOrganizerClient {
   const cfg = readGeminiConfigFromEnv();
-  const cacheKey = `${cfg.provider ?? "unset"}|${cfg.model ?? ""}|${cfg.apiKey ?? ""}`;
+  const cacheKey = `${cfg.provider ?? "unset"}|${cfg.model ?? ""}|${cfg.thinkingLevel ?? ""}|${cfg.apiKey ?? ""}`;
   let client = sharedDefaultClients.get(cacheKey);
   if (!client) {
     client = new GeminiOrganizerClient(cfg);

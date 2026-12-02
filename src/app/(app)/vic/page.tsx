@@ -6,7 +6,7 @@ import { VicAssistantView } from "@/components/organizer/VicAssistantView";
 
 export default function VicPage() {
   return (
-    <SeniorShell>
+    <SeniorShell fullHeight>
       <VicAssistantView />
     </SeniorShell>
   );

@@ -18,6 +18,7 @@ import {
   buildPlannerPrompt,
   deterministicFallbackOrganizer,
   GeminiOrganizerClient,
+  getContextFeasibleEnums,
   listAvailableGeminiModels,
   organizeFromEnvelope,
   pruneInvalidOptionsForFallback,
@@ -1451,5 +1452,200 @@ describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
         joinedCheck.failures.some((f) => f.code === "LIVE_EVENT_ALREADY_JOINED"),
       ).toBe(true);
     }
+  });
+
+  it("tightens closed-world JSON schema enums to context-valid goals/options and enforces objective fidelity + strict day constraints", async () => {
+    // 1. When no option has NEW_PEOPLE_OPPORTUNITY / MUTUAL_CONNECTION_BRIDGE, EXPAND_SOCIAL_CIRCLE is excluded from schema enums
+    const noNewPeopleContext: PlannerContextDTO = {
+      ...SYNTHETIC_PLANNER_CONTEXT,
+      objective: {
+        objectiveType: "discover_activities",
+        socialGoal: "meet_new_people_via_events",
+        preferredDayGroup: "any",
+        strictTimeConstraint: false,
+        maxSelections: 2,
+      },
+    };
+    const noNewPeopleEnums = getContextFeasibleEnums(noNewPeopleContext);
+    expect(noNewPeopleEnums.balanceGoals).not.toContain("EXPAND_SOCIAL_CIRCLE");
+    expect(noNewPeopleEnums.balanceGoals).not.toContain("GROUP_HARMONY");
+
+    // 2. When effective novelty is 'familiar' and familiar options exist, stretch rank>1 options are excluded from optionToken enum
+    const familiarContext: PlannerContextDTO = {
+      ...SYNTHETIC_PLANNER_CONTEXT,
+      objective: {
+        ...SYNTHETIC_PLANNER_CONTEXT.objective,
+        noveltyOverride: "familiar",
+      },
+    };
+    const familiarEnums = getContextFeasibleEnums(familiarContext);
+    expect(familiarEnums.optionTokens).toEqual(["opt_1"]);
+    expect(familiarEnums.overrideReasons).not.toContain("BETTER_NOVELTY_BALANCE");
+
+    // 3. Strict preferredDayGroup violation is rejected by validateDecision and pruned for fallback
+    const strictWeekdayEnvelope: ServerPlanningEnvelope = {
+      ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      plannerContext: {
+        ...SYNTHETIC_PLANNER_CONTEXT,
+        objective: {
+          objectiveType: "discover_activities",
+          preferredDayGroup: "weekday",
+          strictTimeConstraint: true,
+          maxSelections: 2,
+        },
+      },
+    };
+    // Both synthetic events are weekend_*, so selecting opt_1 violates strict weekday constraint
+    const strictViolation = validateDecision(
+      {
+        overallBalanceGoal: "COMFORT_AND_FAMILIARITY",
+        selections: [
+          {
+            optionToken: "opt_1",
+            citedEvidenceIds: ["ev_01"],
+            balanceGoal: "COMFORT_AND_FAMILIARITY",
+            overrideTopRankReason: "NONE_TOP_RANK",
+          },
+        ],
+      },
+      strictWeekdayEnvelope,
+    );
+    expect(strictViolation.valid).toBe(false);
+    if (!strictViolation.valid) {
+      expect(
+        strictViolation.failures.some(
+          (f) => f.code === "OBJECTIVE_TIME_CONSTRAINT_VIOLATION",
+        ),
+      ).toBe(true);
+    }
+    expect(
+      pruneInvalidOptionsForFallback(strictWeekdayEnvelope).feasibleOptions,
+    ).toHaveLength(0);
+
+    // 4. Objective fidelity rejects LLM ignoring valid social-expansion option and falls back to EXPAND_SOCIAL_CIRCLE
+    const expandEnvelope = makeSocialExpansionEventsEnvelope("discover_activities");
+    const offObjectiveExpandDecision: LLMDecisionDTO = {
+      overallBalanceGoal: "COMFORT_AND_FAMILIARITY",
+      selections: [
+        {
+          optionToken: "opt_1",
+          citedEvidenceIds: ["ev_01"],
+          balanceGoal: "COMFORT_AND_FAMILIARITY",
+          overrideTopRankReason: "NONE_TOP_RANK",
+        },
+      ],
+    };
+    const expandFidelityCheck = validateDecision(
+      offObjectiveExpandDecision,
+      expandEnvelope,
+    );
+    expect(expandFidelityCheck.valid).toBe(false);
+    if (!expandFidelityCheck.valid) {
+      expect(
+        expandFidelityCheck.failures.some(
+          (f) => f.code === "OBJECTIVE_FIDELITY_SOCIAL_EXPANSION_MISSED",
+        ),
+      ).toBe(true);
+    }
+
+    const expandFallbackRun = await organizeFromEnvelope(expandEnvelope, {
+      llmClient: makeMockClient(offObjectiveExpandDecision),
+    });
+    expect(expandFallbackRun.plan.decisionSource).toBe("deterministic_fallback");
+    expect(expandFallbackRun.plan.fallbackReasonCode).toBe("VALIDATION_REJECTED");
+    expect(expandFallbackRun.plan.proposals[0]?.balanceGoal).toBe(
+      "EXPAND_SOCIAL_CIRCLE",
+    );
+
+    // 5. If the NEW_PEOPLE_OPPORTUNITY event is full (stale), validateDecision does NOT falsely reject opt_1
+    const opt2Target = expandEnvelope.pseudonymMap.opt_2!;
+    if (opt2Target.targetType !== "existing_event") {
+      throw new Error("Expected existing_event target");
+    }
+    const staleExpandEnvelope: ServerPlanningEnvelope = {
+      ...expandEnvelope,
+      pseudonymMap: {
+        ...expandEnvelope.pseudonymMap,
+        opt_2: {
+          ...opt2Target,
+          event: { ...opt2Target.event, spotsRemaining: 0 },
+        },
+      },
+    };
+    expect(
+      validateDecision(offObjectiveExpandDecision, staleExpandEnvelope).valid,
+    ).toBe(true);
+
+    // 6. Objective fidelity rejects LLM ignoring valid hobby-exploration option when socialGoal='explore_hobbies'
+    const hobbyEnvelope: ServerPlanningEnvelope = {
+      ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      plannerContext: {
+        ...SYNTHETIC_PLANNER_CONTEXT,
+        objective: {
+          ...SYNTHETIC_PLANNER_CONTEXT.objective,
+          objectiveType: "discover_activities",
+          socialGoal: "explore_hobbies",
+        },
+      },
+    };
+    const offObjectiveHobbyCheck = validateDecision(
+      offObjectiveExpandDecision,
+      hobbyEnvelope,
+    );
+    expect(offObjectiveHobbyCheck.valid).toBe(false);
+    if (!offObjectiveHobbyCheck.valid) {
+      expect(
+        offObjectiveHobbyCheck.failures.some(
+          (f) => f.code === "OBJECTIVE_FIDELITY_HOBBY_EXPLORATION_MISSED",
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("reads optional VICINI_LLM_THINKING_LEVEL / LLM_THINKING_LEVEL and forwards thinkingConfig only when configured", async () => {
+    const withThinking = readGeminiConfigFromEnv({
+      NODE_ENV: "test",
+      VICINI_LLM_PROVIDER: "gemini",
+      VICINI_LLM_MODEL: "gemini-3.5-flash-lite",
+      VICINI_LLM_THINKING_LEVEL: "low",
+      GEMINI_API_KEY: "key-1",
+    });
+    expect(withThinking.thinkingLevel).toBe("low");
+
+    const invalidThinking = readGeminiConfigFromEnv({
+      NODE_ENV: "test",
+      LLM_THINKING_LEVEL: "turbo_ultra",
+    });
+    expect(invalidThinking.thinkingLevel).toBeUndefined();
+
+    let capturedBody = "";
+    const client = new GeminiOrganizerClient({
+      apiKey: "test-key",
+      model: "gemini-3.5-flash-lite",
+      thinkingLevel: "low",
+      fetchImpl: async (_url, init) => {
+        capturedBody = String(init?.body ?? "");
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: JSON.stringify(SYNTHETIC_LLM_DECISION) }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+    const res = await client.decide(SYNTHETIC_PLANNER_CONTEXT);
+    expect(res.ok).toBe(true);
+    const parsedBody = JSON.parse(capturedBody) as {
+      generationConfig?: { thinkingConfig?: { thinkingLevel?: string } };
+    };
+    expect(parsedBody.generationConfig?.thinkingConfig?.thinkingLevel).toBe(
+      "low",
+    );
   });
 });

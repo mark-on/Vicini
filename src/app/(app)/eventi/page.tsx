@@ -41,6 +41,8 @@ export default function EventiPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<"accept" | "decline" | null>(null);
+  const [invitationError, setInvitationError] = useState<string | null>(null);
   const [inspectEventId, setInspectEventId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [leaveTarget, setLeaveTarget] = useState<EventSummaryDTO | null>(null);
@@ -151,25 +153,30 @@ export default function EventiPage() {
     inv: EventInvitationDTO,
     action: "accept" | "decline",
   ) {
+    if (busyId) return;
     setBusyId(inv.id);
+    setBusyAction(action);
+    setInvitationError(null);
     try {
-      await viciniApi.respondInvitation(inv.id, action);
+      const res = await viciniApi.respondInvitation(inv.id, action);
+      const demoSuffix = res.isDemoFallback ? " (modalità demo locale)" : "";
       showToast(
         action === "accept"
-          ? `Invito accettato per "${inv.eventTitle}"!`
-          : `Invito per "${inv.eventTitle}" rifiutato.`,
+          ? `Invito accettato per "${inv.eventTitle}"${demoSuffix}!`
+          : `Invito per "${inv.eventTitle}" rifiutato${demoSuffix}.`,
         action === "accept" ? "success" : "info",
       );
       await loadEventsData();
     } catch (err) {
-      showToast(
+      const msg =
         err instanceof ViciniApiError
           ? err.message
-          : "Impossibile rispondere all'invito.",
-        "error",
-      );
+          : "Impossibile rispondere all'invito. Riprova tra poco.";
+      setInvitationError(msg);
+      showToast(msg, "error");
     } finally {
       setBusyId(null);
+      setBusyAction(null);
     }
   }
 
@@ -249,6 +256,16 @@ export default function EventiPage() {
                   </span>
                 </div>
 
+                {invitationError ? (
+                  <ErrorBanner
+                    message={invitationError}
+                    onRetry={() => {
+                      setInvitationError(null);
+                      void loadEventsData();
+                    }}
+                  />
+                ) : null}
+
                 {pendingInvitations.length === 0 ? (
                   <p className="text-[17px] text-[#3B0764]">
                     Non hai inviti in attesa al momento.
@@ -257,6 +274,7 @@ export default function EventiPage() {
                   <div className="space-y-3">
                     {pendingInvitations.map((inv) => {
                       const tile = formatEventDateTile(inv.eventStartsAt);
+                      const isThisBusy = busyId === inv.id;
                       return (
                         <div
                           key={inv.id}
@@ -286,24 +304,28 @@ export default function EventiPage() {
                             <Button
                               variant="primary"
                               fullWidth
-                              disabled={busyId === inv.id}
+                              disabled={Boolean(busyId)}
                               onClick={() =>
                                 void handleRespondInvitation(inv, "accept")
                               }
                             >
                               <Check className="h-5 w-5" />
-                              Accetta invito
+                              {isThisBusy && busyAction === "accept"
+                                ? "Accetto..."
+                                : "Accetta invito"}
                             </Button>
                             <Button
                               variant="soft"
                               fullWidth
-                              disabled={busyId === inv.id}
+                              disabled={Boolean(busyId)}
                               onClick={() =>
                                 void handleRespondInvitation(inv, "decline")
                               }
                             >
                               <X className="h-5 w-5" />
-                              Rifiuta
+                              {isThisBusy && busyAction === "decline"
+                                ? "Rifiuto..."
+                                : "Rifiuta"}
                             </Button>
                           </div>
                         </div>
@@ -405,8 +427,13 @@ export default function EventiPage() {
         open={createOpen}
         connections={connections}
         onClose={() => setCreateOpen(false)}
-        onCreated={async () => {
-          showToast("Evento creato e pubblicato con successo!", "success");
+        onCreated={async ({ isDemoFallback }) => {
+          showToast(
+            isDemoFallback
+              ? "Evento creato e pubblicato (modalità demo locale)!"
+              : "Evento creato e pubblicato con successo!",
+            "success",
+          );
           await loadEventsData();
         }}
       />

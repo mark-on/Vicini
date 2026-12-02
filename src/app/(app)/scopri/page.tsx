@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
-import { Compass, Map as MapIcon, Sparkles } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { List, Map as MapIcon } from "lucide-react";
 import {
   INTEREST_TAGS,
   type EventSummaryDTO,
@@ -12,9 +11,9 @@ import {
 import { SeniorShell } from "@/components/layout/SeniorShell";
 import { useApp } from "@/components/layout/AppContext";
 import {
-  Badge,
-  Card,
+  Button,
   ConfirmDialog,
+  EmptyState,
   ErrorBanner,
   LoadingCard,
   SegmentedControl,
@@ -25,11 +24,11 @@ import { EventDetailModal } from "@/components/events/EventDetailModal";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
 import { getInterestLabel } from "@/lib/format";
 
-type ScopriTab = "attivita" | "mappa";
+type ScopriView = "elenco" | "mappa";
 
 export default function ScopriPage() {
   const { sessionUser, loadingSession, refreshCounts, showToast } = useApp();
-  const [activeTab, setActiveTab] = useState<ScopriTab>("attivita");
+  const [activeView, setActiveView] = useState<ScopriView>("elenco");
   const [events, setEvents] = useState<EventSummaryDTO[]>([]);
   const [categoryFilter, setCategoryFilter] = useState<InterestTag | "all">(
     "all",
@@ -37,7 +36,6 @@ export default function ScopriPage() {
   const [neighborhoodFilter, setNeighborhoodFilter] = useState<
     Neighborhood | "all"
   >("all");
-  const [userInterests, setUserInterests] = useState<InterestTag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
@@ -49,17 +47,13 @@ export default function ScopriPage() {
     setLoading(true);
     setError(null);
     try {
-      const [evtRes, profRes] = await Promise.all([
-        viciniApi.listEvents({
-          scope: "upcoming",
-          category: categoryFilter === "all" ? undefined : categoryFilter,
-          neighborhood:
-            neighborhoodFilter === "all" ? undefined : neighborhoodFilter,
-        }),
-        viciniApi.getProfile(),
-      ]);
+      const evtRes = await viciniApi.listEvents({
+        scope: "upcoming",
+        category: categoryFilter === "all" ? undefined : categoryFilter,
+        neighborhood:
+          neighborhoodFilter === "all" ? undefined : neighborhoodFilter,
+      });
       setEvents(evtRes.data.events);
-      setUserInterests(profRes.data.explicitInterests);
     } catch (err) {
       setError(
         err instanceof ViciniApiError
@@ -79,24 +73,12 @@ export default function ScopriPage() {
     return () => window.clearTimeout(timer);
   }, [loadingSession, sessionUser, loadScopri]);
 
-  const recommendedEvents = useMemo(() => {
-    const openEvents = events.filter(
-      (e) => e.viewerStatus === "none" && e.spotsRemaining > 0,
-    );
-    const matching = openEvents.filter((e) =>
-      userInterests.includes(e.categoryTag),
-    );
-    const gentleNew = openEvents.filter(
-      (e) => !userInterests.includes(e.categoryTag),
-    );
-    return [...matching.slice(0, 2), ...gentleNew.slice(0, 2)].slice(0, 3);
-  }, [events, userInterests]);
-
   async function handleJoin(event: EventSummaryDTO) {
     setBusyEventId(event.id);
     try {
-      await viciniApi.joinEvent(event.id);
-      showToast(`Ti sei iscritto a "${event.title}"!`, "success");
+      const res = await viciniApi.joinEvent(event.id);
+      const demoNote = res.isDemoFallback ? " (modalità demo locale)" : "";
+      showToast(`Ti sei iscritto a "${event.title}"${demoNote}!`, "success");
       await Promise.all([loadScopri(), refreshCounts()]);
     } catch (err) {
       showToast(
@@ -114,8 +96,9 @@ export default function ScopriPage() {
     if (!leaveTarget) return;
     setBusyEventId(leaveTarget.id);
     try {
-      await viciniApi.leaveEvent(leaveTarget.id);
-      showToast(`Hai lasciato "${leaveTarget.title}".`, "info");
+      const res = await viciniApi.leaveEvent(leaveTarget.id);
+      const demoNote = res.isDemoFallback ? " (modalità demo locale)" : "";
+      showToast(`Hai lasciato "${leaveTarget.title}"${demoNote}.`, "info");
       setLeaveTarget(null);
       await Promise.all([loadScopri(), refreshCounts()]);
     } catch (err) {
@@ -132,27 +115,26 @@ export default function ScopriPage() {
 
   return (
     <SeniorShell>
-      <div className="space-y-5">
+      <div className="space-y-4">
         <header>
-          <h1 className="flex items-center gap-2.5 text-[30px] font-extrabold text-[#0F172A]">
-            <Compass className="h-8 w-8 text-[#1B5E4A]" aria-hidden="true" />
+          <h1 className="text-[30px] font-extrabold leading-tight text-[#0F172A]">
             Scopri
           </h1>
-          <p className="mt-1 text-[17px] text-[#44403C]">
-            Esplora attività vicino a te, scopri nuovi hobby e partecipa agli incontri di quartiere.
+          <p className="mt-1 text-[18px] text-[#44403C]">
+            Trova qualcosa da fare vicino a te
           </p>
         </header>
 
-        {/* Single-row accessible navigation control */}
-        <SegmentedControl<ScopriTab>
-          ariaLabel="Sezioni di Scopri"
-          value={activeTab}
-          onChange={setActiveTab}
+        {/* Prominent Elenco / Mappa segmented control (Elenco default) */}
+        <SegmentedControl<ScopriView>
+          ariaLabel="Modalità di visualizzazione Scopri"
+          value={activeView}
+          onChange={setActiveView}
           options={[
             {
-              value: "attivita",
-              label: "Attività",
-              icon: <Sparkles className="h-5 w-5" aria-hidden="true" />,
+              value: "elenco",
+              label: "Elenco",
+              icon: <List className="h-5 w-5" aria-hidden="true" />,
             },
             {
               value: "mappa",
@@ -162,11 +144,7 @@ export default function ScopriPage() {
           ]}
         />
 
-        {error ? (
-          <ErrorBanner message={error} onRetry={() => void loadScopri()} />
-        ) : null}
-
-        {/* Category filter for Attività / Mappa */}
+        {/* Accessible Category Filters */}
         <div
           role="group"
           aria-label="Filtra per categoria"
@@ -182,9 +160,9 @@ export default function ScopriPage() {
                 : "border-[#D8D4C9] bg-white text-[#1A1A1A]"
             }`}
           >
-            Tutte le categorie
+            Tutte
           </button>
-          {INTEREST_TAGS.slice(0, 7).map((tag) => (
+          {INTEREST_TAGS.map((tag) => (
             <button
               key={tag}
               type="button"
@@ -201,77 +179,49 @@ export default function ScopriPage() {
           ))}
         </div>
 
+        {error ? (
+          <ErrorBanner message={error} onRetry={() => void loadScopri()} />
+        ) : null}
+
         {loading ? (
-          <LoadingCard label="Caricamento attività e mappa..." />
-        ) : activeTab === "mappa" ? (
+          <LoadingCard label="Caricamento attività..." />
+        ) : activeView === "mappa" ? (
           <DiscoverMapSection
             events={events}
             initialNeighborhood={neighborhoodFilter}
-            defaultView="map"
-            busyEventId={busyEventId}
             onNeighborhoodChange={setNeighborhoodFilter}
             onInspectEvent={(evt) => setInspectEventId(evt.id)}
-            onJoinEvent={(evt) => void handleJoin(evt)}
-            onLeaveEvent={(evt) => setLeaveTarget(evt)}
+            onSwitchToList={() => setActiveView("elenco")}
+          />
+        ) : events.length === 0 ? (
+          <EmptyState
+            title="Nessuna attività trovata"
+            description="Prova a selezionare 'Tutte' per vedere tutti gli eventi vicino a te."
+            action={
+              categoryFilter !== "all" || neighborhoodFilter !== "all" ? (
+                <Button
+                  variant="soft"
+                  onClick={() => {
+                    setCategoryFilter("all");
+                    setNeighborhoodFilter("all");
+                  }}
+                >
+                  Mostra tutte le attività
+                </Button>
+              ) : undefined
+            }
           />
         ) : (
-          <div className="space-y-6">
-            <DiscoverMapSection
-              events={events}
-              initialNeighborhood={neighborhoodFilter}
-              defaultView="map"
-              busyEventId={busyEventId}
-              onNeighborhoodChange={setNeighborhoodFilter}
-              onInspectEvent={(evt) => setInspectEventId(evt.id)}
-              onJoinEvent={(evt) => void handleJoin(evt)}
-              onLeaveEvent={(evt) => setLeaveTarget(evt)}
-            />
-
-            <section aria-label="Consigliati per te" className="space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-[23px] font-extrabold text-[#0F172A]">
-                  Consigliati per te
-                </h2>
-                <Badge tone="peach">Hobby e nuovi incontri</Badge>
-              </div>
-
-              {recommendedEvents.length === 0 ? (
-                <Card tone="white" className="space-y-3">
-                  <p className="text-[18px] text-[#44403C]">
-                    Sei già iscritto alle attività principali oppure non ci sono nuovi eventi con questi filtri.
-                  </p>
-                  <Link
-                    href="/vic"
-                    className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border-2 border-[#C4B5FD] bg-[#EFEAFE] px-4 py-2 text-[17px] font-bold text-[#2E1065] hover:bg-[#E2D8FC]"
-                  >
-                    <Sparkles className="h-5 w-5" aria-hidden="true" />
-                    Chiedi a Vic un evento per fare nuove conoscenze
-                  </Link>
-                </Card>
-              ) : (
-                <div className="space-y-4">
-                  {recommendedEvents.map((evt) => {
-                    const isNewHobby = !userInterests.includes(evt.categoryTag);
-                    return (
-                      <EventCard
-                        key={evt.id}
-                        event={evt}
-                        highlightBadge={
-                          isNewHobby
-                            ? "Nuovo hobby da provare"
-                            : "Incontro di quartiere"
-                        }
-                        busy={busyEventId === evt.id}
-                        onInspect={(e) => setInspectEventId(e.id)}
-                        onJoin={(e) => void handleJoin(e)}
-                        onLeave={(e) => setLeaveTarget(e)}
-                      />
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          </div>
+          <section aria-label="Elenco degli eventi" className="space-y-3.5">
+            {events.map((evt) => (
+              <EventCard
+                key={evt.id}
+                event={evt}
+                discover
+                onInspect={(e) => setInspectEventId(e.id)}
+              />
+            ))}
+          </section>
         )}
       </div>
 
