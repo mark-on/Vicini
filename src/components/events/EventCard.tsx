@@ -103,7 +103,7 @@ export function EventCard({
 
   if (compact) {
     return (
-      <div className="flex items-center gap-3.5 rounded-3xl border border-[#E6E2D7] bg-white p-4 shadow-[0_2px_8px_rgba(15,23,42,0.04)]">
+      <div className="flex flex-wrap items-center gap-3.5 rounded-3xl border border-[#E6E2D7] bg-white p-4 shadow-[0_2px_8px_rgba(15,23,42,0.04)]">
         <div
           className={`flex h-[68px] w-[70px] shrink-0 flex-col items-center justify-center rounded-2xl border ${theme.bg} ${theme.border} ${theme.text}`}
           aria-hidden="true"
@@ -141,6 +141,11 @@ export function EventCard({
           >
             <ChevronRight className="h-6 w-6" />
           </button>
+        ) : null}
+        {!isPast && event.viewerStatus === "joined" && onLeave ? (
+          <Button variant="soft" disabled={busy} onClick={() => onLeave(event)}>
+            Annulla partecipazione
+          </Button>
         ) : null}
       </div>
     );
@@ -237,7 +242,7 @@ export function EventCard({
             disabled={busy}
             onClick={() => onLeave(event)}
           >
-            Lascia evento
+            Annulla partecipazione
           </Button>
         ) : null}
 

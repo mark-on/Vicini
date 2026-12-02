@@ -221,7 +221,7 @@ export function EventDetailModal({
                       onClose();
                     }}
                   >
-                    Lascia evento
+                    Annulla partecipazione
                   </Button>
                 ) : null}
 

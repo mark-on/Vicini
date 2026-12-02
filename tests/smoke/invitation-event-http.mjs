@@ -269,7 +269,17 @@ try {
   const finalEvents = await request("/api/events?scope=upcoming", "GET", annaCookie);
   await expectStatus(finalEvents, 200);
   assert.equal((await finalEvents.json()).data.events.find((item) => item.id === event.id).participantCount, 2);
-  console.log("PASS invitation/event HTTP: create payload persistence, recipient authorization, origin, acceptance, idempotency, capacity, expiry, inactive contacts, refreshed lists and SQLite state");
+  const leave = await request(`/api/events/${event.id}/leave`, "POST", annaCookie);
+  await expectStatus(leave, 200);
+  assert.equal((await leave.json()).data.status, "left");
+  const mineAfterLeaving = await request("/api/events?scope=mine", "GET", annaCookie);
+  await expectStatus(mineAfterLeaving, 200);
+  assert(!(await mineAfterLeaving.json()).data.events.some((item) => item.id === event.id));
+  assert.equal(inspectSqlite((db) => db.prepare(
+    "SELECT status FROM event_participations WHERE eventId = ? AND userId = ?",
+  ).get(event.id, "usr_anna").status), "left");
+
+  console.log("PASS invitation/event HTTP: create payload persistence, recipient authorization, origin, acceptance, withdrawal, idempotency, capacity, expiry, inactive contacts, refreshed lists and SQLite state");
 } finally {
   if (app && app.exitCode === null) {
     const exited = once(app, "exit");

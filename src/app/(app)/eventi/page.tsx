@@ -241,7 +241,9 @@ export default function EventiPage() {
                       key={evt.id}
                       event={evt}
                       compact
+                      busy={busyId === evt.id}
                       onInspect={(e) => setInspectEventId(e.id)}
+                      onLeave={setLeaveTarget}
                     />
                   ))}
                 </div>
@@ -445,13 +447,13 @@ export default function EventiPage() {
 
       <ConfirmDialog
         open={Boolean(leaveTarget)}
-        title="Vuoi lasciare questo evento?"
+        title="Vuoi annullare la partecipazione?"
         description={
           leaveTarget
             ? `Confermando annullerai la tua partecipazione a "${leaveTarget.title}".`
             : ""
         }
-        confirmLabel="Sì, lascia evento"
+        confirmLabel="Sì, annulla partecipazione"
         cancelLabel="Torna indietro"
         confirmVariant="danger"
         busy={Boolean(busyId)}

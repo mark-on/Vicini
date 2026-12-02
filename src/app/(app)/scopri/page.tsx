@@ -239,13 +239,13 @@ export default function ScopriPage() {
 
       <ConfirmDialog
         open={Boolean(leaveTarget)}
-        title="Vuoi lasciare questo evento?"
+        title="Vuoi annullare la partecipazione?"
         description={
           leaveTarget
             ? `Il tuo posto per "${leaveTarget.title}" tornerà disponibile per altre persone del quartiere.`
             : ""
         }
-        confirmLabel="Sì, lascia evento"
+        confirmLabel="Sì, annulla partecipazione"
         cancelLabel="Torna indietro"
         confirmVariant="danger"
         busy={Boolean(busyEventId)}
