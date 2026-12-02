@@ -557,7 +557,7 @@ export default function ProfiloPage() {
                       </h3>
                       {connections.accepted.length === 0 ? (
                         <p className="text-[17px] text-[#44403C]">
-                          Non hai ancora conoscenze collegate. Puoi scoprirne nuove in Scopri.
+                          Non hai ancora conoscenze collegate. Partecipa alle attività in Scopri o Eventi per incontrare persone del quartiere.
                         </p>
                       ) : (
                         connections.accepted.map((c) => (
@@ -635,8 +635,8 @@ export default function ProfiloPage() {
 
                     <ToggleSwitch
                       id="privacy-discoverable"
-                      label="Fatti trovare da nuovi vicini"
-                      description="Se attivo, altre persone del quartiere possono inviarti una richiesta di conoscenza."
+                      label="Partecipazione visibile negli incontri di quartiere"
+                      description="Se attivo, altre persone possono inviarti una richiesta di conoscenza dopo un'attività condivisa."
                       checked={profile.discoverable}
                       disabled={saving}
                       onChange={(next) =>

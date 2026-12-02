@@ -14,7 +14,6 @@ import {
   SYNTHETIC_SESSION_RESPONSE,
   type ConnectionsListResponse,
   type DailyQuestionTodayResponse,
-  type DiscoverablePersonDTO,
   type EventDetailDTO,
   type EventListResponse,
   type EventSummaryDTO,
@@ -325,34 +324,9 @@ export const DEMO_INVITATIONS: InvitationsListResponse =
     ],
   });
 
-export const DEMO_DISCOVERABLE_PEOPLE: DiscoverablePersonDTO[] = [
-  {
-    userId: "usr_carlo",
-    displayName: "Carlo Ferri",
-    ageRange: "70-79",
-    neighborhood: "brera",
-    bioIt:
-      "Appassionato di laboratori creativi, piccole passeggiate nei parchi e fotografia di quartiere.",
-    sharedInterests: ["laboratorio_creativo", "passeggiate"],
-    mutualConnectionsCount: 1,
-    sharedPastEventsCount: 1,
-  },
-  {
-    userId: "usr_lucia",
-    displayName: "Lucia Moretti",
-    ageRange: "80+",
-    neighborhood: "porta_romana",
-    bioIt:
-      "Ama i circoli di lettura tranquilli, i luoghi accessibili senza barriere e un buon tè in compagnia.",
-    sharedInterests: ["lettura", "caffe_chiacchiere"],
-    mutualConnectionsCount: 1,
-    sharedPastEventsCount: 0,
-  },
-];
-
 /**
- * Generates a Zod-validated demo OrganizationPlanDTO ONLY when the real
- * POST /api/planner/organize route (T2.2) is not mounted yet.
+ * Generates a Zod-validated demo OrganizationPlanDTO ONLY when NEXT_PUBLIC_USE_MOCKS=true.
+ * Strictly event-centered (returns events or neighbor activity drafts, never person profiles).
  */
 export function buildDemoOrganizationPlan(
   objectiveType: ObjectiveType,
@@ -368,41 +342,10 @@ export function buildDemoOrganizationPlan(
   );
   const eventsPool = candidateEvents.length > 0 ? candidateEvents : fallbackEvents;
 
-  if (objectiveType === "discover_people") {
-    const carlo = DEMO_DISCOVERABLE_PEOPLE[0]!;
-    return OrganizationPlanDTOSchema.parse({
-      status: "proposals_ready",
-      objectiveType,
-      decisionSource: "deterministic_fallback",
-      fallbackReasonCode: "PROVIDER_UNCONFIGURED",
-      adaptedFromDailyQuestion: true,
-      dataSufficiency: "sufficient",
-      generatedAt: now.toISOString(),
-      proposalExpiresAt: expires.toISOString(),
-      stateFingerprint: "demo_fp_people_001",
-      overallStrategyIt:
-        "Ti propongo persone del tuo quartiere o zone vicine che hanno scelto di rendersi scopribili e condividono interessi affini.",
-      proposals: [
-        {
-          proposalId: `prop_demo_person_${carlo.userId}`,
-          proposalType: "discoverable_person",
-          requiresConfirmationAction: "request_connection",
-          engineRank: 1,
-          noveltyBucket: "stretch",
-          balanceGoal: "EXPAND_SOCIAL_CIRCLE",
-          overrideTopRankReason: "NONE_TOP_RANK",
-          citedEvidenceIds: ["ev_01", "ev_02"],
-          reasonsIt: [
-            "Ha scelto di essere scopribile e vive in una zona vicina (Brera).",
-            "Condividete interesse per laboratori creativi e incontri tranquilli.",
-          ],
-          person: carlo,
-        },
-      ],
-    });
-  }
-
-  if (objectiveType === "organize_neighbors_activity") {
+  if (
+    objectiveType === "organize_neighbors_activity" ||
+    objectiveType === "maintain_relationships"
+  ) {
     return OrganizationPlanDTOSchema.parse({
       status: "proposals_ready",
       objectiveType,

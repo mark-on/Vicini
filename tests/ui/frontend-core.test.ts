@@ -28,63 +28,100 @@ import {
   getInitials,
   getTimeGreetingIt,
 } from "@/lib/format";
-import { inferObjectiveFromText } from "@/lib/vic-intent";
+import {
+  inferObjectiveFromText,
+  routeVicMessage,
+  VIC_OUT_OF_DOMAIN_REPLY_IT,
+} from "@/lib/vic-intent";
 
-describe("Frontend Core — Intent Classification, Privacy Boundaries, and Strict API Client", () => {
+describe("Frontend Core — Strict Domain Router, Event-Centered Discovery, Caregiver Privacy", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("classifies Italian Vic utterances accurately across nearby activities, discovering people, and neighbor organization", () => {
-    // Nearby activities (must NOT be hijacked by "vicin*")
+  it("routes activity discovery, event-based new connections, neighbor organization, and maintenance strictly", () => {
     expect(inferObjectiveFromText("Trova attività vicine a me")).toBe(
       "discover_activities",
     );
     expect(inferObjectiveFromText("Cerca eventi vicino a casa")).toBe(
       "discover_activities",
     );
-    expect(inferObjectiveFromText("Cosa c'è qui vicino oggi?")).toBe(
-      "discover_activities",
+
+    // "Fai nuove conoscenze" MUST recommend events organically, NEVER discover_people
+    expect(inferObjectiveFromText("Fai nuove conoscenze")).toBe(
+      "meet_new_people_via_activity",
     );
     expect(
-      inferObjectiveFromText("Vorrei fare una passeggiata tranquilla in zona"),
-    ).toBe("discover_activities");
+      inferObjectiveFromText("Vorrei conoscere nuove persone tramite un hobby"),
+    ).toBe("meet_new_people_via_activity");
 
-    // Discovering new people (including ambiguous "persone vicine a me")
-    expect(inferObjectiveFromText("Scopri persone affini")).toBe(
-      "discover_people",
-    );
-    expect(inferObjectiveFromText("Trova persone vicine a me")).toBe(
-      "discover_people",
-    );
-    expect(
-      inferObjectiveFromText("Vorrei conoscere nuove persone nel quartiere"),
-    ).toBe("discover_people");
-    expect(inferObjectiveFromText("Vorrei fare amicizia con qualcuno")).toBe(
-      "discover_people",
-    );
-
-    // Explicit organization with existing neighbors
     expect(inferObjectiveFromText("Organizza con i miei vicini")).toBe(
       "organize_neighbors_activity",
     );
     expect(
       inferObjectiveFromText("Organizziamo un caffè insieme ai vicini"),
     ).toBe("organize_neighbors_activity");
-    expect(
-      inferObjectiveFromText("Invita i miei vicini a una passeggiata"),
-    ).toBe("organize_neighbors_activity");
-    expect(inferObjectiveFromText("Trova attività per i miei vicini")).toBe(
-      "organize_neighbors_activity",
-    );
 
-    // Additional closed-world intents
     expect(
       inferObjectiveFromText("Mantieni i contatti con le mie conoscenze"),
     ).toBe("maintain_relationships");
-    expect(inferObjectiveFromText("Nuovi hobby per incontrare persone")).toBe(
-      "meet_new_people_via_activity",
+  });
+
+  it("handles follow-up refinements, unsupported time-of-day requests, repeat, app help, ambiguity, and out-of-domain safely", () => {
+    // Supported refinements
+    expect(routeVicMessage("Mostrami un'altra attività", true)).toEqual({
+      kind: "followup_refinement",
+      refinement: "another_activity",
+    });
+    expect(routeVicMessage("Vorrei qualcosa di più tranquillo", true)).toEqual({
+      kind: "followup_refinement",
+      refinement: "calmer_or_familiar",
+    });
+    expect(routeVicMessage("Nel fine settimana", true)).toEqual({
+      kind: "followup_refinement",
+      refinement: "weekend",
+    });
+
+    // Unsupported refinement ("Preferirei qualcosa al mattino.")
+    const morning = routeVicMessage("Preferirei qualcosa al mattino.", true);
+    expect(morning.kind).toBe("unsupported_refinement");
+    if (morning.kind === "unsupported_refinement") {
+      expect(morning.reasonCode).toBe("time_of_day");
+    }
+
+    // Repeat last assistant response locally
+    expect(routeVicMessage("Ripeti quello che hai detto.", true)).toEqual({
+      kind: "repeat_last",
+    });
+
+    // Static app help locally
+    expect(routeVicMessage("Come funziona Vicini?", false).kind).toBe(
+      "app_help",
     );
+    expect(routeVicMessage("Dove vedo i miei inviti?", false).kind).toBe(
+      "app_help",
+    );
+
+    // Ambiguous requests ask clarification instead of defaulting to discover_activities
+    expect(routeVicMessage("Ciao", false).kind).toBe("clarification_needed");
+    expect(routeVicMessage("Dimmi tu", false).kind).toBe(
+      "clarification_needed",
+    );
+
+    // Out-of-domain requests NEVER call discover_activities and return exact Italian boundary message
+    for (const phrase of [
+      "Che tempo fa domani?",
+      "Qual è la capitale della Francia?",
+      "Come si cucina la pasta?",
+      "Quanto fa 25 + 4?",
+      "Che film danno in TV stasera?",
+    ]) {
+      const res = routeVicMessage(phrase, false);
+      expect(res).toEqual({
+        kind: "out_of_domain",
+        replyIt: VIC_OUT_OF_DOMAIN_REPLY_IT,
+      });
+    }
   });
 
   it("validates all synthetic preview fixtures against frozen contracts", () => {
@@ -143,7 +180,7 @@ describe("Frontend Core — Intent Classification, Privacy Boundaries, and Stric
     expect(tile.dayMonth).toBe("5 DIC");
   });
 
-  it("does NOT silently mock Planner, People, or Caregiver on HTTP 404 when NEXT_PUBLIC_USE_MOCKS=false", async () => {
+  it("does NOT silently mock Planner or Caregiver on HTTP 404 when NEXT_PUBLIC_USE_MOCKS=false", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(new Response("Not Found", { status: 404 })),
@@ -164,12 +201,6 @@ describe("Frontend Core — Intent Classification, Privacy Boundaries, and Stric
       status: 404,
     });
 
-    await expect(viciniApi.listDiscoverablePeople()).rejects.toMatchObject({
-      name: "ViciniApiError",
-      code: "ENDPOINT_UNAVAILABLE",
-      status: 404,
-    });
-
     await expect(viciniApi.getCaregiverSummary("usr_maria")).rejects.toMatchObject({
       name: "ViciniApiError",
       code: "ENDPOINT_UNAVAILABLE",
@@ -177,9 +208,9 @@ describe("Frontend Core — Intent Classification, Privacy Boundaries, and Stric
     });
   });
 
-  it("preserves real server HTTP 200 deterministic_fallback plans and handles unauthenticated/revoked errors cleanly", async () => {
+  it("preserves real server HTTP 200 deterministic_fallback plans and handles unauthenticated errors cleanly", async () => {
     const serverFallbackPlan = buildDemoOrganizationPlan(
-      "discover_activities",
+      "meet_new_people_via_activity",
       DEMO_EVENTS_DETAILED.map(toEventSummary),
     );
     expect(() =>
@@ -198,7 +229,7 @@ describe("Frontend Core — Intent Classification, Privacy Boundaries, and Stric
 
     const liveRes = await viciniApi.organize({
       objective: {
-        objectiveType: "discover_activities",
+        objectiveType: "meet_new_people_via_activity",
         preferredDayGroup: "any",
         strictTimeConstraint: false,
         maxSelections: 2,

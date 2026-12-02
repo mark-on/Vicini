@@ -8,13 +8,76 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import type { DemoPersonaSummaryDTO, SessionUserDTO } from "@/contracts";
+import type {
+  DemoPersonaSummaryDTO,
+  NoveltyPreference,
+  OrganizationPlanDTO,
+  PreferredDayGroup,
+  SessionUserDTO,
+} from "@/contracts";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
+import type { VicSupportedObjectiveType } from "@/lib/vic-intent";
 
 export interface AppCounts {
   connectionsCount: number;
   upcomingEventsCount: number;
   pendingInvitationsCount: number;
+}
+
+export interface VicQuickReply {
+  label: string;
+  promptText: string;
+}
+
+export interface VicChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  inputSource?: "voice" | "text";
+  textIt: string;
+  plan?: OrganizationPlanDTO;
+  planIsDemo?: boolean;
+  quickReplies?: VicQuickReply[];
+  showEventsLink?: boolean;
+  showScopriLink?: boolean;
+  showProfiloLink?: boolean;
+}
+
+export interface VicConversationState {
+  ownerUserId: string | null;
+  messages: VicChatMessage[];
+  activeObjective: VicSupportedObjectiveType | null;
+  activeNovelty?: NoveltyPreference;
+  activePreferredDayGroup: PreferredDayGroup;
+  activeStrictTimeConstraint: boolean;
+  excludedEventIds: string[];
+  confirmedIds: Record<string, boolean>;
+  voiceOutputEnabled: boolean;
+}
+
+export const INITIAL_VIC_WELCOME_TEXT_IT =
+  "Ciao! Sono Vic, il tuo assistente per trovare eventi, organizzare incontri con i tuoi vicini o usare Vicini. Puoi parlarmi oppure scrivere qui sotto: sei sempre tu a confermare.";
+
+export function createInitialVicConversation(
+  ownerUserId: string | null = null,
+  voiceOutputEnabled = true,
+): VicConversationState {
+  return {
+    ownerUserId,
+    messages: [
+      {
+        id: "vic_welcome",
+        role: "assistant",
+        textIt: INITIAL_VIC_WELCOME_TEXT_IT,
+      },
+    ],
+    activeObjective: null,
+    activeNovelty: undefined,
+    activePreferredDayGroup: "any",
+    activeStrictTimeConstraint: false,
+    excludedEventIds: [],
+    confirmedIds: {},
+    voiceOutputEnabled,
+  };
 }
 
 interface ToastMessage {
@@ -31,6 +94,9 @@ interface AppContextValue {
   loadingSession: boolean;
   sessionError: string | null;
   counts: AppCounts;
+  vicConversation: VicConversationState;
+  setVicConversation: React.Dispatch<React.SetStateAction<VicConversationState>>;
+  resetVicConversation: () => void;
   switchPersona: (userId: string) => Promise<void>;
   refreshCounts: () => Promise<void>;
   refreshSession: () => Promise<void>;
@@ -53,6 +119,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     upcomingEventsCount: 0,
     pendingInvitationsCount: 0,
   });
+  const [vicConversation, setVicConversation] = useState<VicConversationState>(
+    () => createInitialVicConversation(null, true),
+  );
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const showToast = useCallback(
@@ -69,6 +138,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const timer = window.setTimeout(() => setToast(null), 4800);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  const resetVicConversation = useCallback(() => {
+    setVicConversation((prev) =>
+      createInitialVicConversation(
+        sessionUser?.userId ?? null,
+        prev.voiceOutputEnabled,
+      ),
+    );
+  }, [sessionUser?.userId]);
 
   const refreshCounts = useCallback(async () => {
     try {
@@ -103,17 +181,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setDemoPersonas(res.data.demoPersonas);
       setIsDemoFallback(res.isDemoFallback);
 
-      if (res.data.activeUser) {
-        setSessionUser(res.data.activeUser);
-      } else if (res.data.demoMode && res.data.demoPersonas.length > 0) {
+      let resolvedUser = res.data.activeUser;
+      if (!resolvedUser && res.data.demoMode && res.data.demoPersonas.length > 0) {
         const defaultPersona =
           res.data.demoPersonas.find((p) => p.userId === "usr_maria") ??
           res.data.demoPersonas[0]!;
         const switched = await viciniApi.switchSession(defaultPersona.userId);
-        setSessionUser(switched.data.activeUser);
+        resolvedUser = switched.data.activeUser;
         setIsDemoFallback(switched.isDemoFallback);
-      } else {
-        setSessionUser(null);
+      }
+
+      setSessionUser(resolvedUser ?? null);
+      if (resolvedUser) {
+        setVicConversation((prev) =>
+          prev.ownerUserId && prev.ownerUserId !== resolvedUser.userId
+            ? createInitialVicConversation(
+                resolvedUser.userId,
+                prev.voiceOutputEnabled,
+              )
+            : { ...prev, ownerUserId: resolvedUser.userId },
+        );
       }
     } catch (error) {
       const msg =
@@ -145,13 +232,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (userId: string) => {
       try {
         const switched = await viciniApi.switchSession(userId);
-        setSessionUser(switched.data.activeUser);
+        const nextUser = switched.data.activeUser;
+        setSessionUser(nextUser);
         setIsDemoFallback(switched.isDemoFallback);
-        showToast(
-          `Profilo attivo: ${switched.data.activeUser.displayName}`,
-          "info",
+        // Clear Vic conversation history immediately on persona switch
+        setVicConversation((prev) =>
+          createInitialVicConversation(nextUser.userId, prev.voiceOutputEnabled),
         );
-        if (switched.data.activeUser.role === "senior") {
+        showToast(`Profilo attivo: ${nextUser.displayName}`, "info");
+        if (nextUser.role === "senior") {
           await refreshCounts();
         }
       } catch (error) {
@@ -174,6 +263,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loadingSession,
       sessionError,
       counts,
+      vicConversation,
+      setVicConversation,
+      resetVicConversation,
       switchPersona,
       refreshCounts,
       refreshSession,
@@ -189,6 +281,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loadingSession,
       sessionError,
       counts,
+      vicConversation,
+      resetVicConversation,
       switchPersona,
       refreshCounts,
       refreshSession,

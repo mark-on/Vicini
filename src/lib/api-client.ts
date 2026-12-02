@@ -46,10 +46,8 @@ import type { ZodType } from "zod";
 import {
   CaregiverPermissionGrantsSchema,
   CaregiverSummaryDTOSchema,
-  DiscoverablePeopleListResponseSchema,
   type CaregiverPermissionGrants,
   type CaregiverSummaryDTO,
-  type DiscoverablePeopleListResponse,
   type UpdateCaregiverPermissionsRequest,
 } from "@/lib/caregiver-types";
 import {
@@ -58,7 +56,6 @@ import {
   buildDemoOrganizationPlan,
   DEMO_CONNECTIONS,
   DEMO_DAILY_QUESTION,
-  DEMO_DISCOVERABLE_PEOPLE,
   DEMO_EVENTS_DETAILED,
   DEMO_INVITATIONS,
   DEMO_PROFILE,
@@ -485,26 +482,6 @@ export const viciniApi = {
     const data = await requestJson(
       "/api/connections",
       ConnectionsListResponseSchema,
-    );
-    return { data, isDemoFallback: false };
-  },
-
-  /**
-   * Manual, LLM-independent discoverable people endpoint (consent-filtered server-side).
-   * Never fabricates profiles when NEXT_PUBLIC_USE_MOCKS=false.
-   */
-  async listDiscoverablePeople(): Promise<
-    ApiResult<DiscoverablePeopleListResponse>
-  > {
-    if (isExplicitMockMode()) {
-      return {
-        data: { people: DEMO_DISCOVERABLE_PEOPLE },
-        isDemoFallback: true,
-      };
-    }
-    const data = await requestJson(
-      "/api/people/discoverable",
-      DiscoverablePeopleListResponseSchema,
     );
     return { data, isDemoFallback: false };
   },

@@ -1,21 +1,13 @@
 "use client";
 
 import React from "react";
-import {
-  Calendar,
-  CheckCircle2,
-  MapPin,
-  Sparkles,
-  UserPlus,
-  Users,
-} from "lucide-react";
+import { Calendar, CheckCircle2, MapPin, Sparkles, Users } from "lucide-react";
 import type { HydratedProposalDTO } from "@/contracts";
 import { Badge, Button, Card } from "@/components/ui/Primitives";
 import {
   formatEventDateTile,
   formatEventTimeRangeIt,
   getAccessibilityLabel,
-  getInterestLabel,
   getNeighborhoodLabel,
 } from "@/lib/format";
 
@@ -32,6 +24,10 @@ export function ProposalCard({
   busy,
   onRequestConfirm,
 }: ProposalCardProps) {
+  if (proposal.proposalType === "discoverable_person") {
+    return null;
+  }
+
   const noveltyBadge =
     proposal.noveltyBucket === "stretch"
       ? "Piccola novità per te"
@@ -54,7 +50,7 @@ export function ProposalCard({
 
       {proposal.proposalType === "existing_event" ? (
         <div className="space-y-2">
-          <h3 className="text-[22px] font-extrabold text-[#0F172A]">
+          <h3 className="text-[21px] font-extrabold text-[#0F172A]">
             {proposal.event.title}
           </h3>
           <p className="text-[17px] text-[#292524]">
@@ -63,36 +59,26 @@ export function ProposalCard({
               {formatEventDateTile(proposal.event.startsAt).weekday}{" "}
               {formatEventDateTile(proposal.event.startsAt).dayMonth}
             </strong>{" "}
-            · {formatEventTimeRangeIt(proposal.event.startsAt, proposal.event.endsAt)}
+            ·{" "}
+            {formatEventTimeRangeIt(
+              proposal.event.startsAt,
+              proposal.event.endsAt,
+            )}
           </p>
           <p className="text-[17px] text-[#292524]">
             <MapPin className="mr-1.5 inline h-5 w-5 text-[#C8470B]" />
-            {proposal.event.locationLabel} ({getNeighborhoodLabel(proposal.event.neighborhood)})
+            {proposal.event.locationLabel} (
+            {getNeighborhoodLabel(proposal.event.neighborhood)})
           </p>
           <p className="text-[17px] font-semibold text-[#14532D]">
             {proposal.event.spotsRemaining} posti disponibili su{" "}
             {proposal.event.maxParticipants}
           </p>
-        </div>
-      ) : null}
-
-      {proposal.proposalType === "discoverable_person" ? (
-        <div className="space-y-2">
-          <h3 className="text-[22px] font-extrabold text-[#0F172A]">
-            {proposal.person.displayName}
-          </h3>
-          <p className="text-[17px] text-[#44403C]">
-            {getNeighborhoodLabel(proposal.person.neighborhood)} ·{" "}
-            {proposal.person.ageRange} anni
-          </p>
-          {proposal.person.bioIt ? (
-            <p className="text-[17px] text-[#292524]">{proposal.person.bioIt}</p>
-          ) : null}
-          {proposal.person.sharedInterests.length > 0 ? (
+          {proposal.event.accessibilityTags.length > 0 ? (
             <div className="flex flex-wrap gap-2 pt-1">
-              {proposal.person.sharedInterests.map((tag) => (
+              {proposal.event.accessibilityTags.map((tag) => (
                 <Badge key={tag} tone="sky">
-                  {getInterestLabel(tag)}
+                  {getAccessibilityLabel(tag)}
                 </Badge>
               ))}
             </div>
@@ -103,7 +89,7 @@ export function ProposalCard({
       {proposal.proposalType === "neighbor_activity_draft" ? (
         <div className="space-y-2.5">
           <Badge tone="lavender">Bozza di attività con i tuoi vicini</Badge>
-          <h3 className="text-[22px] font-extrabold text-[#0F172A]">
+          <h3 className="text-[21px] font-extrabold text-[#0F172A]">
             {proposal.activityDraft.title}
           </h3>
           <p className="text-[17px] text-[#292524]">
@@ -191,11 +177,6 @@ export function ProposalCard({
                 <>
                   <CheckCircle2 className="h-5 w-5" />
                   Conferma partecipazione
-                </>
-              ) : proposal.requiresConfirmationAction === "request_connection" ? (
-                <>
-                  <UserPlus className="h-5 w-5" />
-                  Invia richiesta di conoscenza
                 </>
               ) : (
                 <>

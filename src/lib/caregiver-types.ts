@@ -164,25 +164,3 @@ export const UpdateCaregiverPermissionsRequestSchema = z
 export type UpdateCaregiverPermissionsRequest = z.infer<
   typeof UpdateCaregiverPermissionsRequestSchema
 >;
-
-export const DiscoverablePeopleListResponseSchema = z
-  .object({
-    people: z.array(
-      z
-        .object({
-          userId: z.string().min(1),
-          displayName: z.string().min(1).max(80),
-          ageRange: z.enum(["60-69", "70-79", "80+"]),
-          neighborhood: NeighborhoodSchema,
-          bioIt: z.string().max(240),
-          sharedInterests: z.array(InterestTagSchema),
-          mutualConnectionsCount: z.number().int().min(0),
-          sharedPastEventsCount: z.number().int().min(0),
-        })
-        .strict(),
-    ),
-  })
-  .strict();
-export type DiscoverablePeopleListResponse = z.infer<
-  typeof DiscoverablePeopleListResponseSchema
->;
