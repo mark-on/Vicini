@@ -3,6 +3,13 @@ import {
   API_ERROR_CODES,
   API_ERROR_HTTP_STATUS,
   ApiErrorEnvelopeSchema,
+  CAREGIVER_DEFAULT_GRANTS,
+  CAREGIVER_PERMISSION_SCOPES,
+  CaregiverActivityItemDTOSchema,
+  CaregiverRecordedActivityIndexDTOSchema,
+  CaregiverSummaryApiEnvelopeSchema,
+  CaregiverSummaryParamsSchema,
+  CaregiverSummaryResponseSchema,
   ConfirmProposalBodySchema,
   ConfirmProposalRequestSchema,
   ConfirmProposalResponseSchema,
@@ -12,11 +19,16 @@ import {
   DailyQuestionAnswerRequestSchema,
   DailyQuestionAnswerResponseSchema,
   DailyQuestionTodayResponseSchema,
+  DiscoverablePeopleApiEnvelopeSchema,
+  DiscoverablePeopleQuerySchema,
+  DiscoverablePeopleResponseSchema,
   errorEnvelope,
   EventDetailDTOSchema,
   EventListQuerySchema,
   EventListResponseSchema,
   EventParticipationResponseSchema,
+  GetCaregiverGrantsApiEnvelopeSchema,
+  GetCaregiverGrantsResponseSchema,
   getPublicVenueById,
   GetProfileResponseSchema,
   GetSessionResponseSchema,
@@ -29,16 +41,22 @@ import {
   OrganizeRequestDTOSchema,
   PersistableProposalRecordSchema,
   PlannerContextDTOSchema,
+  PROTECTED_SECTION_STATUSES,
   PUBLIC_VENUE_BY_ID,
   PUBLIC_VENUE_IDS,
   PUBLIC_VENUE_PRESETS,
   PublicVenueIdSchema,
   PublicVenuePresetSchema,
+  RECORDED_ACTIVITY_MIN_DISTINCT_DAYS,
+  RECORDED_ACTIVITY_TIMEZONE,
+  RECORDED_ACTIVITY_WINDOW_DAYS,
   RespondInvitationRequestSchema,
   RespondInvitationResponseSchema,
   ServerHydrationTargetSchema,
   ServerPlanningEnvelopeSchema,
   SwitchSessionRequestSchema,
+  SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA,
+  SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
   SYNTHETIC_CONFIRM_PROPOSAL_BODY,
   SYNTHETIC_CONFIRM_PROPOSAL_REQUEST,
   SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CONNECTION,
@@ -49,8 +67,10 @@ import {
   SYNTHETIC_DAILY_QUESTION_ANSWER_REQUEST,
   SYNTHETIC_DAILY_QUESTION_ANSWER_RESPONSE,
   SYNTHETIC_DAILY_QUESTION_TODAY,
+  SYNTHETIC_DISCOVERABLE_PEOPLE_RESPONSE,
   SYNTHETIC_EVENT_DETAIL,
   SYNTHETIC_EVENT_LIST_RESPONSE,
+  SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE,
   SYNTHETIC_INVITATIONS_RESPONSE,
   SYNTHETIC_INTEREST_OVERRIDE_REQUEST,
   SYNTHETIC_LLM_DECISION,
@@ -69,7 +89,12 @@ import {
   SYNTHETIC_SERVER_PLANNING_ENVELOPE,
   SYNTHETIC_SESSION_RESPONSE,
   SYNTHETIC_SWITCH_SESSION_REQUEST,
+  SYNTHETIC_UPDATE_CAREGIVER_GRANTS_REQUEST,
+  SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE,
   SYNTHETIC_UPDATE_PROFILE_REQUEST,
+  UpdateCaregiverGrantsApiEnvelopeSchema,
+  UpdateCaregiverGrantsRequestSchema,
+  UpdateCaregiverGrantsResponseSchema,
   UpdateProfileRequestSchema,
 } from "@/contracts";
 
@@ -403,5 +428,273 @@ describe("Shared Contracts & Synthetic Examples", () => {
   it("declares module responsibilities for all 7 layers (0..6)", () => {
     const layers = MODULE_RESPONSIBILITIES.map((m) => m.layer);
     expect(layers).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  });
+
+  it("validates caregiver scopes, ProtectedSection states, grants, and summary envelopes", () => {
+    expect(CAREGIVER_PERMISSION_SCOPES).toEqual([
+      "senior_summary",
+      "connections_count",
+      "upcoming_activities",
+      "activity_history",
+      "interests",
+      "synthetic_steps",
+      "recorded_activity_index",
+      "synthetic_location",
+    ]);
+    expect(PROTECTED_SECTION_STATUSES).toEqual([
+      "not_shared",
+      "insufficient_data",
+      "available",
+    ]);
+    expect(Object.values(CAREGIVER_DEFAULT_GRANTS).every((v) => v === false)).toBe(
+      true,
+    );
+
+    expect(CaregiverSummaryParamsSchema.parse({ seniorId: "usr_maria" })).toEqual({
+      seniorId: "usr_maria",
+    });
+
+    expect(
+      CaregiverSummaryResponseSchema.parse(SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE),
+    ).toEqual(SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE);
+    expect(
+      CaregiverSummaryResponseSchema.parse(
+        SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA,
+      ),
+    ).toEqual(SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA);
+
+    const summaryOk = okEnvelope(SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE);
+    expect(CaregiverSummaryApiEnvelopeSchema.parse(summaryOk)).toEqual(summaryOk);
+
+    const revokedErr = errorEnvelope(
+      "CAREGIVER_PERMISSION_REVOKED",
+      "L'accesso familiare è stato revocato dalla persona.",
+    );
+    expect(CaregiverSummaryApiEnvelopeSchema.parse(revokedErr)).toEqual(
+      revokedErr,
+    );
+
+    // Must reject data exposed on a scope omitted from grantedScopes
+    const leakedScope = CaregiverSummaryResponseSchema.safeParse({
+      ...SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
+      grantedScopes: SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE.grantedScopes.filter(
+        (s) => s !== "connections_count",
+      ),
+    });
+    expect(leakedScope.success).toBe(false);
+
+    // Must reject duplicate scopes in grantedScopes
+    const duplicateGranted = CaregiverSummaryResponseSchema.safeParse({
+      ...SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
+      grantedScopes: [
+        ...SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE.grantedScopes,
+        "senior_summary",
+      ],
+    });
+    expect(duplicateGranted.success).toBe(false);
+
+    // Must enforce third-party privacy wall on caregiver activity items
+    const activityWithThirdPartyPii = CaregiverActivityItemDTOSchema.safeParse({
+      eventId: "evt_01",
+      title: "Passeggiata ai giardini",
+      categoryTag: "passeggiate",
+      venueId: "venue_pv_montanelli",
+      neighborhood: "porta_venezia",
+      venueName: "Giardini Pubblici Indro Montanelli",
+      locationLabel: "Giardini Indro Montanelli — Ingresso Porta Venezia",
+      startsAt: "2026-12-05T09:00:00Z",
+      endsAt: "2026-12-05T10:30:00Z",
+      accessibilityTags: ["senza_barriere"],
+      participationStatus: "joined",
+      organizerDisplayName: "Giuseppe Bianchi",
+    });
+    expect(activityWithThirdPartyPii.success).toBe(false);
+
+    // Grants update & read endpoints
+    expect(
+      UpdateCaregiverGrantsRequestSchema.parse(
+        SYNTHETIC_UPDATE_CAREGIVER_GRANTS_REQUEST,
+      ),
+    ).toEqual(SYNTHETIC_UPDATE_CAREGIVER_GRANTS_REQUEST);
+    expect(
+      UpdateCaregiverGrantsResponseSchema.parse(
+        SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE,
+      ),
+    ).toEqual(SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE);
+    expect(
+      UpdateCaregiverGrantsApiEnvelopeSchema.parse(
+        okEnvelope(SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE),
+      ),
+    ).toEqual(okEnvelope(SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE));
+    expect(
+      GetCaregiverGrantsResponseSchema.parse(
+        SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE,
+      ),
+    ).toEqual(SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE);
+    expect(
+      GetCaregiverGrantsApiEnvelopeSchema.parse(
+        okEnvelope(SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE),
+      ),
+    ).toEqual(okEnvelope(SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE));
+
+    // Revoked relationship must have empty grantedScopes and non-null revokedAt
+    const validRevokedGrant = UpdateCaregiverGrantsResponseSchema.safeParse({
+      ...SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE,
+      relationshipStatus: "revoked",
+      grantedScopes: [],
+      revokedAt: "2026-12-02T11:00:00Z",
+    });
+    expect(validRevokedGrant.success).toBe(true);
+
+    const invalidRevokedGrantWithScopes =
+      UpdateCaregiverGrantsResponseSchema.safeParse({
+        ...SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE,
+        relationshipStatus: "revoked",
+        revokedAt: "2026-12-02T11:00:00Z",
+      });
+    expect(invalidRevokedGrantWithScopes.success).toBe(false);
+
+    const invalidActiveGrantMismatch =
+      UpdateCaregiverGrantsResponseSchema.safeParse({
+        ...SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE,
+        grantedScopes: ["senior_summary"],
+      });
+    expect(invalidActiveGrantMismatch.success).toBe(false);
+  });
+
+  it("enforces deterministic recorded_activity_index and explicit synthetic source metadata", () => {
+    expect(RECORDED_ACTIVITY_TIMEZONE).toBe("Europe/Rome");
+    expect(RECORDED_ACTIVITY_WINDOW_DAYS).toBe(28);
+    expect(RECORDED_ACTIVITY_MIN_DISTINCT_DAYS).toBe(3);
+
+    const validIndex =
+      SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE.sections.recorded_activity_index;
+    expect(validIndex.status).toBe("available");
+    if (validIndex.status !== "available") {
+      throw new Error("Expected available synthetic recorded_activity_index");
+    }
+
+    // Fewer than 3 distinct recorded attendance days must be rejected on available DTO
+    const fewerThan3Days = CaregiverRecordedActivityIndexDTOSchema.safeParse({
+      ...validIndex.data,
+      confirmedAttendedEventsCount: 2,
+      distinctAttendanceDaysCount: 2,
+    });
+    expect(fewerThan3Days.success).toBe(false);
+
+    // Enrollment ("joined") must never be accepted as attendance
+    const enrollmentCounted = CaregiverRecordedActivityIndexDTOSchema.safeParse({
+      ...validIndex.data,
+      countedParticipationStatus: "joined",
+    });
+    expect(enrollmentCounted.success).toBe(false);
+
+    // Arbitrary 0-100 scores and clinical/psychological fields must be rejected
+    const arbitraryScore = CaregiverRecordedActivityIndexDTOSchema.safeParse({
+      ...validIndex.data,
+      score: 78,
+    });
+    expect(arbitraryScore.success).toBe(false);
+
+    const clinicalInference = CaregiverRecordedActivityIndexDTOSchema.safeParse({
+      ...validIndex.data,
+      lonelinessRisk: "low",
+    });
+    expect(clinicalInference.success).toBe(false);
+
+    // Calendar boundaries must use Europe/Rome and a valid <=28-day window
+    const wrongTimezone = CaregiverRecordedActivityIndexDTOSchema.safeParse({
+      ...validIndex.data,
+      timezone: "UTC",
+    });
+    expect(wrongTimezone.success).toBe(false);
+
+    const oversizedWindow = CaregiverRecordedActivityIndexDTOSchema.safeParse({
+      ...validIndex.data,
+      windowStartDate: "2026-10-01",
+      windowEndDate: "2026-12-02",
+    });
+    expect(oversizedWindow.success).toBe(false);
+
+    // Synthetic steps and synthetic location must preserve isSynthetic: true metadata
+    const validSteps =
+      SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE.sections.synthetic_steps;
+    expect(validSteps.status).toBe("available");
+    if (validSteps.status === "available") {
+      const nonSyntheticSteps = CaregiverSummaryResponseSchema.safeParse({
+        ...SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
+        sections: {
+          ...SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE.sections,
+          synthetic_steps: {
+            status: "available",
+            data: {
+              ...validSteps.data,
+              sourceMeta: {
+                ...validSteps.data.sourceMeta,
+                isSynthetic: false,
+              },
+            },
+          },
+        },
+      });
+      expect(nonSyntheticSteps.success).toBe(false);
+    }
+
+    const validLocation =
+      SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA.sections.synthetic_location;
+    expect(validLocation.status).toBe("available");
+    if (validLocation.status === "available") {
+      const nonSyntheticLocation = CaregiverSummaryResponseSchema.safeParse({
+        ...SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA,
+        sections: {
+          ...SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA.sections,
+          synthetic_location: {
+            status: "available",
+            data: {
+              ...validLocation.data,
+              sourceMeta: {
+                ...validLocation.data.sourceMeta,
+                isSynthetic: false,
+              },
+            },
+          },
+        },
+      });
+      expect(nonSyntheticLocation.success).toBe(false);
+    }
+  });
+
+  it("validates Mode A manual people discovery contracts (GET /api/users/discoverable)", () => {
+    expect(DiscoverablePeopleQuerySchema.parse({})).toEqual({});
+    expect(
+      DiscoverablePeopleQuerySchema.parse({
+        neighborhood: "brera",
+        interest: "laboratorio_creativo",
+        q: "Carlo",
+      }),
+    ).toEqual({
+      neighborhood: "brera",
+      interest: "laboratorio_creativo",
+      q: "Carlo",
+    });
+    expect(
+      DiscoverablePeopleQuerySchema.safeParse({
+        includePrivate: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      DiscoverablePeopleResponseSchema.parse(
+        SYNTHETIC_DISCOVERABLE_PEOPLE_RESPONSE,
+      ),
+    ).toEqual(SYNTHETIC_DISCOVERABLE_PEOPLE_RESPONSE);
+    expect(DiscoverablePeopleResponseSchema.parse({ people: [] })).toEqual({
+      people: [],
+    });
+
+    const envelope = okEnvelope(SYNTHETIC_DISCOVERABLE_PEOPLE_RESPONSE);
+    expect(DiscoverablePeopleApiEnvelopeSchema.parse(envelope)).toEqual(
+      envelope,
+    );
   });
 });

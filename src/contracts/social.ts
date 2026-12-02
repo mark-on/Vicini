@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { createApiEnvelopeSchema } from "./errors";
 import {
   AgeRangeSchema,
   InterestTagSchema,
@@ -147,7 +148,8 @@ export type RespondConnectionResponse = z.infer<
 >;
 
 /**
- * Hydrated consented profile for Mode B People Discovery (`discover_people`).
+ * Hydrated consented profile for Mode A manual discovery (`GET /api/users/discoverable`)
+ * and Mode B People Discovery (`discover_people`).
  * Never returned for users with `discoverable === false`.
  */
 export const DiscoverablePersonDTOSchema = z
@@ -163,3 +165,36 @@ export const DiscoverablePersonDTOSchema = z
   })
   .strict();
 export type DiscoverablePersonDTO = z.infer<typeof DiscoverablePersonDTOSchema>;
+
+/**
+ * Optional query filters for `GET /api/users/discoverable` (Mode A manual discovery).
+ * Independent of the LLM Organizer; only returns authorized discoverable senior profiles.
+ */
+export const DiscoverablePeopleQuerySchema = z
+  .object({
+    neighborhood: NeighborhoodSchema.optional(),
+    interest: InterestTagSchema.optional(),
+    q: z.string().trim().max(100).optional(),
+  })
+  .strict();
+export type DiscoverablePeopleQuery = z.infer<
+  typeof DiscoverablePeopleQuerySchema
+>;
+
+/**
+ * Response payload for `GET /api/users/discoverable`.
+ * Reuses `DiscoverablePersonDTO` and excludes self, unconsented (`discoverable === false`),
+ * and existing relationship profiles.
+ */
+export const DiscoverablePeopleResponseSchema = z
+  .object({
+    people: z.array(DiscoverablePersonDTOSchema),
+  })
+  .strict();
+export type DiscoverablePeopleResponse = z.infer<
+  typeof DiscoverablePeopleResponseSchema
+>;
+
+export const DiscoverablePeopleApiEnvelopeSchema = createApiEnvelopeSchema(
+  DiscoverablePeopleResponseSchema,
+);
