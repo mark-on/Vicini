@@ -1,13 +1,9 @@
 import { NextResponse } from "next/server";
 import { API_ERROR_HTTP_STATUS, errorEnvelope, okEnvelope } from "../contracts/errors";
-import type { ApiErrorCode } from "../contracts/errors";
 import type { ZodType } from "zod";
 
-export class ApiError extends Error {
-  constructor(public readonly code: ApiErrorCode, message: string) {
-    super(message);
-  }
-}
+import { ApiError } from "../domain/errors";
+export { ApiError } from "../domain/errors";
 
 export function success<T>(data: T, status = 200) {
   return NextResponse.json(okEnvelope(data), { status, headers: { "Cache-Control": "private, no-store" } });
