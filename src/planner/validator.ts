@@ -10,9 +10,11 @@ import {
 } from "@/contracts";
 import {
   checkBalanceGoalCoherence,
+  checkObjectiveFidelityCoherence,
   checkOverallBalanceGoalCoherence,
   checkOverrideTopRankCoherence,
   getEffectiveMaxSelections,
+  isOptionCompatibleWithObjective,
 } from "./coherenceMatrix";
 
 export interface ValidationFailure {
@@ -157,6 +159,9 @@ export function pruneInvalidOptionsForFallback(
   const validOptions = envelope.plannerContext.feasibleOptions.filter(
     (option) => {
       if (!isSupportedEventOptionType(option.optionType)) return false;
+      if (!isOptionCompatibleWithObjective(option, envelope.plannerContext)) {
+        return false;
+      }
       const target = envelope.pseudonymMap[option.optionToken];
       if (!target) return false;
       if (!isSupportedEventTargetType(target.targetType)) return false;
@@ -337,6 +342,24 @@ export function validateDecision(
         message:
           overallCheck.message ??
           "overallBalanceGoal failed coherence with validated selections.",
+      });
+    }
+
+    const eligibleOptions = pruneInvalidOptionsForFallback(
+      envelope,
+      nowIso,
+    ).feasibleOptions;
+    const objectiveCheck = checkObjectiveFidelityCoherence(
+      resolvedSelections,
+      eligibleOptions,
+      plannerContext,
+    );
+    if (!objectiveCheck.valid) {
+      failures.push({
+        code: objectiveCheck.code ?? "OBJECTIVE_FIDELITY_FAILED",
+        message:
+          objectiveCheck.message ??
+          "Selections failed objective-specific fidelity checks.",
       });
     }
   }
