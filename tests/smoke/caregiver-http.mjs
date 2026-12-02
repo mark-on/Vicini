@@ -85,6 +85,9 @@ try {
     await expectStatus(caregiverWrite, 403);
 
     const mariaCookie = await switchTo("usr_maria");
+    const grantList = await json("/api/users/me/caregiver-grants", "GET", mariaCookie);
+    await expectStatus(grantList, 200);
+    assert.ok((await grantList.json()).data.relationships.some((relation) => relation.caregiverUserId === "usr_luca"));
     const grantWrite = await json("/api/users/me/caregiver-grants", "PUT", mariaCookie, {
       caregiverUserId: "usr_sara", grants: {
         senior_summary: false, connections_count: false, upcoming_activities: false, activity_history: false,
