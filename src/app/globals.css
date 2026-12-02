@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+:root {
+  --vicini-bg: #faf9f6;
+  --vicini-surface: #ffffff;
+  --vicini-text: #1a1a1a;
+  --vicini-primary: #1b5e4a;
+  --vicini-primary-hover: #144939;
+  --vicini-accent: #1d4ed8;
+  --vicini-border: #d4d1c7;
+}
+
+body {
+  background-color: var(--vicini-bg);
+  color: var(--vicini-text);
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+}
+
+:focus-visible {
+  outline: 3px solid var(--vicini-accent);
+  outline-offset: 2px;
+}
