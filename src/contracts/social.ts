@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { createApiEnvelopeSchema } from "./errors";
 import {
   AgeRangeSchema,
   InterestTagSchema,
@@ -146,55 +145,3 @@ export const RespondConnectionResponseSchema = z
 export type RespondConnectionResponse = z.infer<
   typeof RespondConnectionResponseSchema
 >;
-
-/**
- * Hydrated consented profile for Mode A manual discovery (`GET /api/users/discoverable`)
- * and Mode B People Discovery (`discover_people`).
- * Never returned for users with `discoverable === false`.
- */
-export const DiscoverablePersonDTOSchema = z
-  .object({
-    userId: z.string().min(1),
-    displayName: z.string().min(1).max(80),
-    ageRange: AgeRangeSchema,
-    neighborhood: NeighborhoodSchema,
-    bioIt: z.string().max(240),
-    sharedInterests: z.array(InterestTagSchema),
-    mutualConnectionsCount: z.number().int().min(0),
-    sharedPastEventsCount: z.number().int().min(0),
-  })
-  .strict();
-export type DiscoverablePersonDTO = z.infer<typeof DiscoverablePersonDTOSchema>;
-
-/**
- * Optional query filters for `GET /api/users/discoverable` (Mode A manual discovery).
- * Independent of the LLM Organizer; only returns authorized discoverable senior profiles.
- */
-export const DiscoverablePeopleQuerySchema = z
-  .object({
-    neighborhood: NeighborhoodSchema.optional(),
-    interest: InterestTagSchema.optional(),
-    q: z.string().trim().max(100).optional(),
-  })
-  .strict();
-export type DiscoverablePeopleQuery = z.infer<
-  typeof DiscoverablePeopleQuerySchema
->;
-
-/**
- * Response payload for `GET /api/users/discoverable`.
- * Reuses `DiscoverablePersonDTO` and excludes self, unconsented (`discoverable === false`),
- * and existing relationship profiles.
- */
-export const DiscoverablePeopleResponseSchema = z
-  .object({
-    people: z.array(DiscoverablePersonDTOSchema),
-  })
-  .strict();
-export type DiscoverablePeopleResponse = z.infer<
-  typeof DiscoverablePeopleResponseSchema
->;
-
-export const DiscoverablePeopleApiEnvelopeSchema = createApiEnvelopeSchema(
-  DiscoverablePeopleResponseSchema,
-);

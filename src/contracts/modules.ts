@@ -63,7 +63,7 @@ export const MODULE_RESPONSIBILITIES: readonly ModuleResponsibility[] = [
     ],
     responsibilities: [
       "Mode A accessible Italian UI (Home, Daily Question, Interactive Event Map + Accessible List fallback, Event Detail/Create, Invitations, Connections, Profile/Consent).",
-      "Mode B UI (Discover People, Neighbor Activity Drafts & explicit Confirmation Gates).",
+      "Mode B UI (Unified Conversational Vic Assistant, Event-Centered Social Discovery, Neighbor Activity Drafts & explicit Confirmation Gates).",
       "Client-only Leaflet map loaded via next/dynamic({ ssr: false }) with accessible category icons, OSM attribution, opt-in geolocation, and automatic Accessible List View fallback.",
     ],
     allowedDependencies: ["src/contracts/**", "HTTP /api/*"],
