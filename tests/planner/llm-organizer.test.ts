@@ -1,0 +1,712 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  EVIDENCE_FACT_CODES,
+  OrganizationPlanDTOSchema,
+  PersistableProposalRecordSchema,
+  SYNTHETIC_LLM_DECISION,
+  SYNTHETIC_NEIGHBOR_HYDRATION_TARGET,
+  SYNTHETIC_PLANNER_CONTEXT,
+  SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+  type EvidenceItemDTO,
+  type LLMDecisionDTO,
+  type PlannerContextDTO,
+  type ServerPlanningEnvelope,
+} from "@/contracts";
+import {
+  buildPlannerPrompt,
+  deterministicFallbackOrganizer,
+  GeminiOrganizerClient,
+  organizeFromEnvelope,
+  renderEvidenceReasonIt,
+  validateDecision,
+  type LLMDecisionClient,
+} from "@/planner";
+
+function makeMockClient(
+  rawDecision: unknown,
+  model = "verified-test-model",
+): LLMDecisionClient {
+  return {
+    decide: vi.fn(async () => ({
+      ok: true as const,
+      rawDecision,
+      model,
+    })),
+  };
+}
+
+function makeDiscoverPeopleEnvelope(): ServerPlanningEnvelope {
+  return {
+    envelopeId: "ctx_discover_people_01",
+    sessionUserId: "usr_maria",
+    createdAt: "2026-12-02T10:00:00Z",
+    expiresAt: "2026-12-02T10:15:00Z",
+    stateFingerprint: "fp_people_01",
+    plannerContext: {
+      contextId: "ctx_discover_people_01",
+      objective: {
+        objectiveType: "discover_people",
+        preferredDayGroup: "any",
+        strictTimeConstraint: false,
+        maxSelections: 1,
+      },
+      principles: SYNTHETIC_PLANNER_CONTEXT.principles,
+      userProfileSummary: SYNTHETIC_PLANNER_CONTEXT.userProfileSummary,
+      feasibleOptions: [
+        {
+          optionToken: "opt_1",
+          optionType: "discoverable_person",
+          noveltyBucket: "stretch",
+          engineScore: 0.82,
+          engineRank: 1,
+          zoneProximity: "adjacent_zone",
+          optionSignals: {
+            sharedInterestTags: ["lettura"],
+            affineInterestTags: ["laboratorio_creativo"],
+            overlappingSlotCount: 1,
+            mutualConnectionsCount: 1,
+            sharedPastEventsCount: 2,
+            ageRangeCode: "70-79",
+          },
+          evidence: [
+            {
+              evidenceId: "ev_01",
+              factCode: "EXPLICIT_INTEREST_MATCH",
+              factDetail: { interestTag: "lettura" },
+            },
+            {
+              evidenceId: "ev_02",
+              factCode: "MUTUAL_CONNECTION_BRIDGE",
+              factDetail: { mutualConnectionsCount: 1 },
+            },
+            {
+              evidenceId: "ev_03",
+              factCode: "CO_ATTENDANCE_HISTORY",
+              factDetail: { sharedPastEventsCount: 2 },
+            },
+          ],
+        },
+      ],
+    },
+    pseudonymMap: {
+      opt_1: {
+        targetType: "discoverable_person",
+        targetUserId: "usr_carlo",
+        person: {
+          userId: "usr_carlo",
+          displayName: "Carlo Ferri",
+          ageRange: "70-79",
+          neighborhood: "brera",
+          bioIt: "Appassionato di lettura, fotografia e laboratori tranquilli.",
+          sharedInterests: ["lettura"],
+          mutualConnectionsCount: 1,
+          sharedPastEventsCount: 2,
+        },
+      },
+    },
+  };
+}
+
+function makeNeighborGroupEnvelope(): ServerPlanningEnvelope {
+  return {
+    envelopeId: "ctx_neighbors_01",
+    sessionUserId: "usr_maria",
+    createdAt: "2026-12-02T10:05:00Z",
+    expiresAt: "2026-12-02T10:20:00Z",
+    stateFingerprint: "fp_neighbors_01",
+    plannerContext: {
+      contextId: "ctx_neighbors_01",
+      objective: {
+        objectiveType: "organize_neighbors_activity",
+        preferredDayGroup: "weekday",
+        strictTimeConstraint: false,
+        maxSelections: 1,
+      },
+      principles: SYNTHETIC_PLANNER_CONTEXT.principles,
+      userProfileSummary: SYNTHETIC_PLANNER_CONTEXT.userProfileSummary,
+      feasibleOptions: [
+        {
+          optionToken: "opt_1",
+          optionType: "neighbor_activity_bundle",
+          categoryTag: "caffe_chiacchiere",
+          noveltyBucket: "familiar",
+          engineScore: 0.88,
+          engineRank: 1,
+          timeWindowCode: "weekday_morning",
+          zoneProximity: "same_zone",
+          optionSignals: {
+            invitedCount: 2,
+            totalGroupSize: 3,
+            confirmedSlotCompatibleCount: 2,
+            unknownAvailabilityCount: 1,
+            consentedInterestCount: 2,
+            sharedInterestTags: ["caffe_chiacchiere"],
+            accessibilityTags: [
+              "senza_barriere",
+              "posti_a_sedere",
+              "piccolo_gruppo",
+            ],
+            createsNewEvent: true,
+            hasQuietConnectionIncluded: true,
+          },
+          evidence: [
+            {
+              evidenceId: "ev_07",
+              factCode: "GROUP_SLOT_COMPATIBILITY",
+              factDetail: {
+                confirmedCompatibleCount: 2,
+                unknownAvailabilityCount: 1,
+                totalGroupSize: 3,
+                timeWindowCode: "weekday_morning",
+              },
+            },
+            {
+              evidenceId: "ev_08",
+              factCode: "GROUP_SHARED_AFFINITY",
+              factDetail: {
+                sharedInterestTag: "caffe_chiacchiere",
+                consentedMemberCount: 2,
+              },
+            },
+            {
+              evidenceId: "ev_09",
+              factCode: "RELATIONSHIP_MAINTENANCE_DUE",
+              factDetail: { daysBucket: "over_21_days" },
+            },
+          ],
+        },
+      ],
+    },
+    pseudonymMap: {
+      opt_1: SYNTHETIC_NEIGHBOR_HYDRATION_TARGET,
+    },
+  };
+}
+
+describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
+  it("enforces strict outbound privacy manifest (zero PII, zero DB IDs, zero GPS) and safe API key handling", async () => {
+    const prompt = buildPlannerPrompt(SYNTHETIC_PLANNER_CONTEXT);
+    const serialized = `${prompt.systemInstruction}\n${prompt.userPrompt}\n${JSON.stringify(prompt.responseJsonSchema)}`;
+
+    // Zero names, DB IDs, venue names, or coordinates
+    for (const forbidden of [
+      "Maria",
+      "Giuseppe",
+      "Anna",
+      "Carlo",
+      "Lucia",
+      "usr_",
+      "evt_",
+      "venue_",
+      "Montanelli",
+      "Valvassori",
+      "45.47",
+      "9.20",
+    ]) {
+      expect(serialized).not.toContain(forbidden);
+    }
+
+    let capturedUrl = "";
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody = "";
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      capturedUrl = String(input);
+      capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+      capturedBody = String(init?.body ?? "");
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify(SYNTHETIC_LLM_DECISION) }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const client = new GeminiOrganizerClient({
+      apiKey: "test-secret-api-key-never-leak",
+      model: "gemini-3.8-flash",
+      fetchImpl: mockFetch,
+    });
+
+    const result = await client.decide(SYNTHETIC_PLANNER_CONTEXT);
+    expect(result.ok).toBe(true);
+    expect(capturedUrl).toContain("/models/gemini-3.8-flash:generateContent");
+    expect(capturedUrl).not.toContain("test-secret-api-key-never-leak");
+    expect(capturedHeaders["x-goog-api-key"]).toBe(
+      "test-secret-api-key-never-leak",
+    );
+    expect(capturedBody).not.toContain("test-secret-api-key-never-leak");
+    expect(capturedBody).not.toContain("Maria");
+    expect(capturedBody).not.toContain("45.47");
+  });
+
+  it("does not hardcode an unverified model ID and falls back cleanly when unconfigured", async () => {
+    const clientNoKey = new GeminiOrganizerClient({
+      apiKey: undefined,
+      model: "gemini-3.8-flash",
+    });
+    const res1 = await clientNoKey.decide(SYNTHETIC_PLANNER_CONTEXT);
+    expect(res1.ok).toBe(false);
+    if (!res1.ok) expect(res1.reasonCode).toBe("PROVIDER_UNCONFIGURED");
+
+    const clientNoModel = new GeminiOrganizerClient({
+      apiKey: "present-key",
+      model: undefined,
+    });
+    const res2 = await clientNoModel.decide(SYNTHETIC_PLANNER_CONTEXT);
+    expect(res2.ok).toBe(false);
+    if (!res2.ok) expect(res2.reasonCode).toBe("PROVIDER_UNCONFIGURED");
+  });
+
+  it("supports genuine LLM rank override (Daily Question hobby exploration) and builds authoritative persistable records", async () => {
+    const result = await organizeFromEnvelope(
+      SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      {
+        llmClient: makeMockClient(SYNTHETIC_LLM_DECISION),
+        proposalIdFactory: (i) => `prop_test_${i + 1}`,
+      },
+    );
+
+    expect(OrganizationPlanDTOSchema.parse(result.plan)).toEqual(result.plan);
+    expect(result.plan.status).toBe("proposals_ready");
+    expect(result.plan.decisionSource).toBe("llm_organizer");
+    expect(result.plan.adaptedFromDailyQuestion).toBe(true);
+    // LLM genuinely selected rank #2 (ceramics aligned with today's Daily Question) first
+    expect(result.plan.proposals[0]?.engineRank).toBe(2);
+    expect(result.plan.proposals[0]?.overrideTopRankReason).toBe(
+      "DAILY_QUESTION_PRIORITY",
+    );
+    expect(result.plan.proposals[0]?.reasonsIt[0]).toContain(
+      "In linea con la tua risposta di oggi: Laboratori creativi",
+    );
+    expect(result.persistableRecords).toHaveLength(2);
+    for (const rec of result.persistableRecords) {
+      expect(PersistableProposalRecordSchema.parse(rec)).toEqual(rec);
+      expect(rec.ownerUserId).toBe("usr_maria");
+    }
+  });
+
+  it("preserves all three social strategies: discover people through shared interests & maintain relationships via neighbor group draft", async () => {
+    // Strategy 2: Discover new people through shared interests
+    const peopleEnvelope = makeDiscoverPeopleEnvelope();
+    const peopleDecision: LLMDecisionDTO = {
+      overallBalanceGoal: "EXPAND_SOCIAL_CIRCLE",
+      selections: [
+        {
+          optionToken: "opt_1",
+          citedEvidenceIds: ["ev_01", "ev_02"],
+          balanceGoal: "EXPAND_SOCIAL_CIRCLE",
+          overrideTopRankReason: "NONE_TOP_RANK",
+        },
+      ],
+    };
+    const peopleResult = await organizeFromEnvelope(peopleEnvelope, {
+      llmClient: makeMockClient(peopleDecision),
+      proposalIdFactory: () => "prop_person_01",
+    });
+
+    expect(peopleResult.plan.decisionSource).toBe("llm_organizer");
+    expect(peopleResult.plan.proposals[0]?.proposalType).toBe(
+      "discoverable_person",
+    );
+    expect(peopleResult.plan.proposals[0]?.requiresConfirmationAction).toBe(
+      "request_connection",
+    );
+    expect(peopleResult.persistableRecords[0]?.authoritativeTarget).toEqual({
+      action: "request_connection",
+      targetUserId: "usr_carlo",
+    });
+
+    // Strategy 1: Maintain existing relationships with neighbor group draft
+    const neighborEnvelope = makeNeighborGroupEnvelope();
+    const neighborDecision: LLMDecisionDTO = {
+      overallBalanceGoal: "GROUP_HARMONY",
+      selections: [
+        {
+          optionToken: "opt_1",
+          citedEvidenceIds: ["ev_07", "ev_08", "ev_09"],
+          balanceGoal: "GROUP_HARMONY",
+          overrideTopRankReason: "NONE_TOP_RANK",
+        },
+      ],
+    };
+    const neighborResult = await organizeFromEnvelope(neighborEnvelope, {
+      llmClient: makeMockClient(neighborDecision),
+      proposalIdFactory: () => "prop_group_01",
+    });
+
+    expect(neighborResult.plan.decisionSource).toBe("llm_organizer");
+    expect(neighborResult.plan.proposals[0]?.proposalType).toBe(
+      "neighbor_activity_draft",
+    );
+    expect(neighborResult.plan.proposals[0]?.requiresConfirmationAction).toBe(
+      "create_and_invite_event",
+    );
+    const persistedTarget =
+      neighborResult.persistableRecords[0]?.authoritativeTarget;
+    expect(persistedTarget?.action).toBe("create_and_invite_event");
+    if (persistedTarget?.action === "create_and_invite_event") {
+      expect(persistedTarget.venueId).toBe("venue_pv_melzo");
+      expect(persistedTarget.participantSnapshots).toHaveLength(2);
+      expect(
+        persistedTarget.participantSnapshots[1]?.reliedOnAvailabilityConsent,
+      ).toBe(false);
+    }
+  });
+
+  it("rejects adversarial LLM hallucinations, confidence fields, cross-option citations, and coherence violations — falling back safely", async () => {
+    const adversarialOutputs: Array<{ name: string; payload: unknown }> = [
+      {
+        name: "hallucinated optionToken",
+        payload: {
+          overallBalanceGoal: "GENTLE_NOVELTY",
+          selections: [
+            {
+              optionToken: "opt_8",
+              citedEvidenceIds: ["ev_01"],
+              balanceGoal: "COMFORT_AND_FAMILIARITY",
+              overrideTopRankReason: "NONE_TOP_RANK",
+            },
+          ],
+        },
+      },
+      {
+        name: "cross-option evidence citation",
+        payload: {
+          overallBalanceGoal: "GENTLE_NOVELTY",
+          selections: [
+            {
+              optionToken: "opt_2",
+              citedEvidenceIds: ["ev_01"], // belongs to opt_1, NOT opt_2
+              balanceGoal: "GENTLE_NOVELTY",
+              overrideTopRankReason: "DAILY_QUESTION_PRIORITY",
+            },
+          ],
+        },
+      },
+      {
+        name: "prohibited self-assessed confidence field",
+        payload: {
+          ...SYNTHETIC_LLM_DECISION,
+          confidence: 0.96,
+        },
+      },
+      {
+        name: "NONE_TOP_RANK claimed on engineRank 2",
+        payload: {
+          overallBalanceGoal: "GENTLE_NOVELTY",
+          selections: [
+            {
+              optionToken: "opt_2",
+              citedEvidenceIds: ["ev_04"],
+              balanceGoal: "GENTLE_NOVELTY",
+              overrideTopRankReason: "NONE_TOP_RANK",
+            },
+          ],
+        },
+      },
+      {
+        name: "DAILY_QUESTION_PRIORITY without citing DAILY_QUESTION_ALIGNMENT",
+        payload: {
+          overallBalanceGoal: "GENTLE_NOVELTY",
+          selections: [
+            {
+              optionToken: "opt_2",
+              citedEvidenceIds: ["ev_05"],
+              balanceGoal: "GENTLE_NOVELTY",
+              overrideTopRankReason: "DAILY_QUESTION_PRIORITY",
+            },
+          ],
+        },
+      },
+      {
+        name: "GROUP_HARMONY claimed on existing_event",
+        payload: {
+          overallBalanceGoal: "GROUP_HARMONY",
+          selections: [
+            {
+              optionToken: "opt_1",
+              citedEvidenceIds: ["ev_01"],
+              balanceGoal: "GROUP_HARMONY",
+              overrideTopRankReason: "NONE_TOP_RANK",
+            },
+          ],
+        },
+      },
+    ];
+
+    for (const testCase of adversarialOutputs) {
+      const check = validateDecision(
+        testCase.payload,
+        SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      );
+      expect(check.valid, `Expected rejection for: ${testCase.name}`).toBe(
+        false,
+      );
+
+      const fallbackRun = await organizeFromEnvelope(
+        SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+        {
+          llmClient: makeMockClient(testCase.payload),
+        },
+      );
+      expect(fallbackRun.plan.status).toBe("proposals_ready");
+      expect(fallbackRun.plan.decisionSource).toBe("deterministic_fallback");
+      expect(fallbackRun.plan.fallbackReasonCode).toBe("VALIDATION_REJECTED");
+      expect(fallbackRun.diagnostics.validationFailures.length).toBeGreaterThan(
+        0,
+      );
+    }
+  });
+
+  it("protects senior autonomy when noveltyPreference is 'familiar'", () => {
+    const familiarContext: PlannerContextDTO = {
+      ...SYNTHETIC_PLANNER_CONTEXT,
+      userProfileSummary: {
+        ...SYNTHETIC_PLANNER_CONTEXT.userProfileSummary,
+        noveltyPreference: "familiar",
+      },
+      feasibleOptions: [
+        SYNTHETIC_PLANNER_CONTEXT.feasibleOptions[0]!,
+        {
+          ...SYNTHETIC_PLANNER_CONTEXT.feasibleOptions[1]!,
+          evidence: [
+            {
+              evidenceId: "ev_04",
+              factCode: "GENTLE_AFFINITY_BRIDGE",
+              factDetail: {
+                fromInterestTag: "lettura",
+                toInterestTag: "laboratorio_creativo",
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const familiarEnvelope: ServerPlanningEnvelope = {
+      ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      plannerContext: familiarContext,
+    };
+
+    const pushyDecision: LLMDecisionDTO = {
+      overallBalanceGoal: "GENTLE_NOVELTY",
+      selections: [
+        {
+          optionToken: "opt_2",
+          citedEvidenceIds: ["ev_04"],
+          balanceGoal: "GENTLE_NOVELTY",
+          overrideTopRankReason: "BETTER_NOVELTY_BALANCE",
+        },
+      ],
+    };
+
+    const validation = validateDecision(pushyDecision, familiarEnvelope);
+    expect(validation.valid).toBe(false);
+    if (!validation.valid) {
+      expect(validation.failures[0]?.code).toBe(
+        "OVERRIDE_VIOLATES_FAMILIAR_AUTONOMY",
+      );
+    }
+
+    // Fallback respects familiar preference and passes the exact same validator
+    const fallbackDecision = deterministicFallbackOrganizer(familiarContext);
+    expect(fallbackDecision.selections[0]?.optionToken).toBe("opt_1");
+    expect(validateDecision(fallbackDecision, familiarEnvelope).valid).toBe(
+      true,
+    );
+  });
+
+  it("handles provider timeouts and HTTP errors gracefully via validated deterministic fallback", async () => {
+    const timeoutFetch: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          reject(err);
+        });
+      });
+
+    const timeoutClient = new GeminiOrganizerClient({
+      apiKey: "test-key",
+      model: "gemini-3.8-flash",
+      timeoutMs: 25,
+      fetchImpl: timeoutFetch,
+    });
+
+    const timeoutRun = await organizeFromEnvelope(
+      SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      { llmClient: timeoutClient },
+    );
+    expect(timeoutRun.plan.decisionSource).toBe("deterministic_fallback");
+    expect(timeoutRun.plan.fallbackReasonCode).toBe("PROVIDER_TIMEOUT");
+    expect(timeoutRun.diagnostics.providerDetail).not.toContain("test-key");
+
+    const errorClient = new GeminiOrganizerClient({
+      apiKey: "test-key",
+      model: "gemini-3.8-flash",
+      fetchImpl: async () => new Response("Service Unavailable", { status: 503 }),
+    });
+    const errorRun = await organizeFromEnvelope(
+      SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      { llmClient: errorClient },
+    );
+    expect(errorRun.plan.decisionSource).toBe("deterministic_fallback");
+    expect(errorRun.plan.fallbackReasonCode).toBe("PROVIDER_ERROR");
+  });
+
+  it("short-circuits before calling the LLM when feasibleOptions is empty", async () => {
+    const emptyEnvelope: ServerPlanningEnvelope = {
+      ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      emptyReasonCode: "NO_UPCOMING_EVENTS",
+      plannerContext: {
+        ...SYNTHETIC_PLANNER_CONTEXT,
+        feasibleOptions: [],
+      },
+      pseudonymMap: {},
+    };
+
+    const decideSpy = vi.fn();
+    const res = await organizeFromEnvelope(emptyEnvelope, {
+      llmClient: { decide: decideSpy },
+    });
+
+    expect(decideSpy).not.toHaveBeenCalled();
+    expect(res.plan.status).toBe("no_feasible_options");
+    expect(res.plan.decisionSource).toBe("not_applicable_empty");
+    expect(res.plan.emptyReasonCode).toBe("NO_UPCOMING_EVENTS");
+    expect(res.plan.proposals).toEqual([]);
+    expect(res.persistableRecords).toEqual([]);
+  });
+
+  it("rejects stale/full events during live constraint validation even on fallback", async () => {
+    const fullWalk = SYNTHETIC_SERVER_PLANNING_ENVELOPE.pseudonymMap.opt_1!;
+    const fullCeramics = SYNTHETIC_SERVER_PLANNING_ENVELOPE.pseudonymMap.opt_2!;
+    if (
+      fullWalk.targetType !== "existing_event" ||
+      fullCeramics.targetType !== "existing_event"
+    ) {
+      throw new Error("Expected existing_event targets");
+    }
+
+    const fullEnvelope: ServerPlanningEnvelope = {
+      ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      pseudonymMap: {
+        opt_1: {
+          ...fullWalk,
+          event: { ...fullWalk.event, spotsRemaining: 0 },
+        },
+        opt_2: {
+          ...fullCeramics,
+          event: { ...fullCeramics.event, spotsRemaining: 0 },
+        },
+      },
+    };
+
+    const res = await organizeFromEnvelope(fullEnvelope, {
+      llmClient: makeMockClient(SYNTHETIC_LLM_DECISION),
+    });
+    expect(res.plan.status).toBe("no_feasible_options");
+    expect(res.plan.decisionSource).toBe("not_applicable_empty");
+    expect(res.persistableRecords).toEqual([]);
+  });
+
+  it("renders audited plain-Italian templates for all 14 EvidenceFactCodes", () => {
+    const samples: EvidenceItemDTO[] = [
+      {
+        evidenceId: "ev_01",
+        factCode: "DAILY_QUESTION_ALIGNMENT",
+        factDetail: { interestTag: "laboratorio_creativo", daysAgo: 0 },
+      },
+      {
+        evidenceId: "ev_02",
+        factCode: "EXPLICIT_INTEREST_MATCH",
+        factDetail: { interestTag: "lettura" },
+      },
+      {
+        evidenceId: "ev_03",
+        factCode: "GENTLE_AFFINITY_BRIDGE",
+        factDetail: {
+          fromInterestTag: "lettura",
+          toInterestTag: "cultura_musei",
+        },
+      },
+      {
+        evidenceId: "ev_04",
+        factCode: "SAME_OR_ADJACENT_NEIGHBORHOOD",
+        factDetail: { zoneProximity: "same_zone" },
+      },
+      {
+        evidenceId: "ev_05",
+        factCode: "AVAILABILITY_OVERLAP",
+        factDetail: { timeWindowCode: "weekend_morning" },
+      },
+      {
+        evidenceId: "ev_06",
+        factCode: "ACCESSIBILITY_FIT",
+        factDetail: { accessibilityTag: "senza_barriere" },
+      },
+      {
+        evidenceId: "ev_07",
+        factCode: "LOW_PRESSURE_SMALL_GROUP",
+        factDetail: { maxParticipants: 6 },
+      },
+      {
+        evidenceId: "ev_08",
+        factCode: "NEW_PEOPLE_OPPORTUNITY",
+        factDetail: { newPeopleCount: 3 },
+      },
+      {
+        evidenceId: "ev_09",
+        factCode: "FAMILIAR_FACE_PRESENT",
+        factDetail: { familiarConnectionsCount: 1 },
+      },
+      {
+        evidenceId: "ev_10",
+        factCode: "MUTUAL_CONNECTION_BRIDGE",
+        factDetail: { mutualConnectionsCount: 2 },
+      },
+      {
+        evidenceId: "ev_11",
+        factCode: "CO_ATTENDANCE_HISTORY",
+        factDetail: { sharedPastEventsCount: 2 },
+      },
+      {
+        evidenceId: "ev_12",
+        factCode: "GROUP_SLOT_COMPATIBILITY",
+        factDetail: {
+          confirmedCompatibleCount: 2,
+          unknownAvailabilityCount: 1,
+          totalGroupSize: 3,
+          timeWindowCode: "weekday_morning",
+        },
+      },
+      {
+        evidenceId: "ev_13",
+        factCode: "GROUP_SHARED_AFFINITY",
+        factDetail: {
+          sharedInterestTag: "caffe_chiacchiere",
+          consentedMemberCount: 2,
+        },
+      },
+      {
+        evidenceId: "ev_14",
+        factCode: "RELATIONSHIP_MAINTENANCE_DUE",
+        factDetail: { daysBucket: "over_21_days" },
+      },
+    ];
+
+    expect(samples.map((s) => s.factCode)).toEqual([...EVIDENCE_FACT_CODES]);
+    for (const item of samples) {
+      const text = renderEvidenceReasonIt(item);
+      expect(text.length).toBeGreaterThan(10);
+      expect(text).not.toContain("_");
+    }
+  });
+});
