@@ -16,8 +16,11 @@ import {
   buildPlannerPrompt,
   deterministicFallbackOrganizer,
   GeminiOrganizerClient,
+  listAvailableGeminiModels,
   organizeFromEnvelope,
+  readGeminiConfigFromEnv,
   renderEvidenceReasonIt,
+  selectRecommendedFlashModel,
   validateDecision,
   type LLMDecisionClient,
 } from "@/planner";
@@ -246,10 +249,22 @@ describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
     expect(capturedBody).not.toContain("45.47");
   });
 
-  it("does not hardcode an unverified model ID and falls back cleanly when unconfigured", async () => {
+  it("reads GEMINI_API_KEY and LLM_MODEL from env without hardcoding unverified models", async () => {
+    const emptyCfg = readGeminiConfigFromEnv({ NODE_ENV: "test" });
+    expect(emptyCfg.apiKey).toBeUndefined();
+    expect(emptyCfg.model).toBeUndefined();
+
+    const populatedCfg = readGeminiConfigFromEnv({
+      NODE_ENV: "test",
+      GEMINI_API_KEY: "  key-from-env  ",
+      LLM_MODEL: " models/gemini-2.5-flash ",
+    });
+    expect(populatedCfg.apiKey).toBe("key-from-env");
+    expect(populatedCfg.model).toBe("gemini-2.5-flash");
+
     const clientNoKey = new GeminiOrganizerClient({
       apiKey: undefined,
-      model: "gemini-3.8-flash",
+      model: "verified-test-model",
     });
     const res1 = await clientNoKey.decide(SYNTHETIC_PLANNER_CONTEXT);
     expect(res1.ok).toBe(false);
@@ -262,6 +277,167 @@ describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
     const res2 = await clientNoModel.decide(SYNTHETIC_PLANNER_CONTEXT);
     expect(res2.ok).toBe(false);
     if (!res2.ok) expect(res2.reasonCode).toBe("PROVIDER_UNCONFIGURED");
+  });
+
+  it("discovers available Gemini models via x-goog-api-key and selects a general-purpose Flash model", async () => {
+    let seenUrl = "";
+    let seenHeaderKey: string | undefined;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      seenUrl = String(input);
+      seenHeaderKey = (init?.headers as Record<string, string>)?.[
+        "x-goog-api-key"
+      ];
+      return new Response(
+        JSON.stringify({
+          models: [
+            {
+              name: "models/gemini-2.5-flash-tts",
+              supportedGenerationMethods: ["generateContent"],
+            },
+            {
+              name: "models/gemini-2.5-flash-image-preview",
+              supportedGenerationMethods: ["generateContent"],
+            },
+            {
+              name: "models/gemini-2.5-flash-lite",
+              supportedGenerationMethods: ["generateContent"],
+            },
+            {
+              name: "models/gemini-2.5-flash",
+              supportedGenerationMethods: ["generateContent"],
+            },
+            {
+              name: "models/text-embedding-004",
+              supportedGenerationMethods: ["embedContent"],
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const listRes = await listAvailableGeminiModels({
+      apiKey: "secret-list-key",
+      fetchImpl: mockFetch,
+    });
+    expect(listRes.ok).toBe(true);
+    expect(seenUrl).not.toContain("secret-list-key");
+    expect(seenHeaderKey).toBe("secret-list-key");
+
+    if (listRes.ok) {
+      const selected = selectRecommendedFlashModel(listRes.models);
+      expect(selected?.id).toBe("gemini-2.5-flash");
+    }
+  });
+
+  it("ignores Gemini thought parts so structured JSON parsing succeeds cleanly", async () => {
+    const client = new GeminiOrganizerClient({
+      apiKey: "test-key",
+      model: "verified-flash-model",
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: "Internal reasoning summary...", thought: true },
+                    { text: JSON.stringify(SYNTHETIC_LLM_DECISION) },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+
+    const result = await organizeFromEnvelope(
+      SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      { llmClient: client },
+    );
+    expect(result.plan.decisionSource).toBe("llm_organizer");
+    expect(result.plan.proposals).toHaveLength(2);
+  });
+
+  it("handles HTTP 429 rate limits via bounded retry or cooldown fallback without leaking credentials", async () => {
+    // Case A: small Retry-After succeeds on single inline retry
+    let retryCalls = 0;
+    const retriedClient = new GeminiOrganizerClient({
+      apiKey: "secret-rate-key",
+      model: "verified-flash-model",
+      maxRateLimitRetries: 1,
+      maxInlineRetryDelayMs: 500,
+      sleepMs: async () => {},
+      fetchImpl: async () => {
+        retryCalls += 1;
+        if (retryCalls === 1) {
+          return new Response("Too Many Requests", {
+            status: 429,
+            headers: { "Retry-After": "0.1" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: JSON.stringify(SYNTHETIC_LLM_DECISION) }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+
+    const retryRun = await organizeFromEnvelope(
+      SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      { llmClient: retriedClient },
+    );
+    expect(retryCalls).toBe(2);
+    expect(retryRun.plan.decisionSource).toBe("llm_organizer");
+
+    // Case B: sustained 429 triggers cooldown and short-circuits next call to deterministic_fallback
+    let now = 10_000;
+    let cooldownCalls = 0;
+    const cooldownClient = new GeminiOrganizerClient({
+      apiKey: "secret-rate-key",
+      model: "verified-flash-model",
+      maxRateLimitRetries: 1,
+      nowMs: () => now,
+      fetchImpl: async () => {
+        cooldownCalls += 1;
+        return new Response("Quota exceeded", {
+          status: 429,
+          headers: { "Retry-After": "20" },
+        });
+      },
+    });
+
+    const first429 = await organizeFromEnvelope(
+      SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      { llmClient: cooldownClient },
+    );
+    expect(cooldownCalls).toBe(1);
+    expect(first429.plan.decisionSource).toBe("deterministic_fallback");
+    expect(first429.plan.fallbackReasonCode).toBe("PROVIDER_ERROR");
+    expect(first429.diagnostics.rateLimited).toBe(true);
+    expect(first429.diagnostics.retryAfterMs).toBe(20_000);
+    expect(first429.diagnostics.providerDetail).not.toContain("secret-rate-key");
+
+    // Second call 5s later must short-circuit without calling fetch
+    now += 5_000;
+    const second429 = await organizeFromEnvelope(
+      SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      { llmClient: cooldownClient },
+    );
+    expect(cooldownCalls).toBe(1);
+    expect(second429.plan.decisionSource).toBe("deterministic_fallback");
+    expect(second429.diagnostics.rateLimited).toBe(true);
+    expect(second429.diagnostics.retryAfterMs).toBe(15_000);
   });
 
   it("supports genuine LLM rank override (Daily Question hobby exploration) and builds authoritative persistable records", async () => {

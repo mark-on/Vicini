@@ -18,6 +18,8 @@ export interface OrganizerDiagnostics {
   llmModel?: string;
   validationFailures: ValidationFailure[];
   providerDetail?: string;
+  rateLimited?: boolean;
+  retryAfterMs?: number;
 }
 
 export interface OrganizeExecutionResult {
@@ -70,6 +72,8 @@ export async function organizeFromEnvelope(
   let validationFailures: ValidationFailure[] = [];
   let providerDetail: string | undefined;
   let llmModel: string | undefined;
+  let rateLimited: boolean | undefined;
+  let retryAfterMs: number | undefined;
 
   if (providerResult.ok) {
     llmModel = providerResult.model;
@@ -100,6 +104,8 @@ export async function organizeFromEnvelope(
   } else {
     fallbackReasonCode = providerResult.reasonCode;
     providerDetail = providerResult.detail;
+    rateLimited = providerResult.rateLimited;
+    retryAfterMs = providerResult.retryAfterMs;
   }
 
   // Step 3: Deterministic fallback MUST pass through the exact same Layer 4 Validator
@@ -127,6 +133,8 @@ export async function organizeFromEnvelope(
           ...validatedFallback.failures,
         ],
         providerDetail,
+        rateLimited,
+        retryAfterMs,
       },
     };
   }
@@ -146,6 +154,8 @@ export async function organizeFromEnvelope(
       llmModel,
       validationFailures,
       providerDetail,
+      rateLimited,
+      retryAfterMs,
     },
   };
 }

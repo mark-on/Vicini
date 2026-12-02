@@ -1,0 +1,386 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  OrganizationPlanDTOSchema,
+  PersistableProposalRecordSchema,
+  SYNTHETIC_NEIGHBOR_HYDRATION_TARGET,
+  SYNTHETIC_PLANNER_CONTEXT,
+  SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+  type ServerPlanningEnvelope,
+} from "@/contracts";
+import {
+  GeminiOrganizerClient,
+  listAvailableGeminiModels,
+  normalizeGeminiModelId,
+  selectRecommendedFlashModel,
+} from "./llmClient";
+import { organizeFromEnvelope } from "./organizer";
+
+function loadDotEnvLocal(envPath = resolve(process.cwd(), ".env.local")): void {
+  if (!existsSync(envPath)) return;
+  const content = readFileSync(envPath, "utf8");
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIndex = line.indexOf("=");
+    if (eqIndex <= 0) continue;
+    const key = line.slice(0, eqIndex).trim();
+    let value = line.slice(eqIndex + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (!(key in process.env) || !process.env[key]) {
+      process.env[key] = value;
+    }
+  }
+}
+
+function buildSyntheticDiscoverPeopleEnvelope(): ServerPlanningEnvelope {
+  return {
+    envelopeId: "ctx_smoke_people_01",
+    sessionUserId: "usr_maria",
+    createdAt: "2026-12-02T10:00:00Z",
+    expiresAt: "2026-12-02T10:15:00Z",
+    stateFingerprint: "fp_smoke_people_01",
+    plannerContext: {
+      contextId: "ctx_smoke_people_01",
+      objective: {
+        objectiveType: "discover_people",
+        preferredDayGroup: "any",
+        strictTimeConstraint: false,
+        maxSelections: 1,
+      },
+      principles: SYNTHETIC_PLANNER_CONTEXT.principles,
+      userProfileSummary: SYNTHETIC_PLANNER_CONTEXT.userProfileSummary,
+      feasibleOptions: [
+        {
+          optionToken: "opt_1",
+          optionType: "discoverable_person",
+          noveltyBucket: "stretch",
+          engineScore: 0.82,
+          engineRank: 1,
+          zoneProximity: "adjacent_zone",
+          optionSignals: {
+            sharedInterestTags: ["lettura"],
+            affineInterestTags: ["laboratorio_creativo"],
+            overlappingSlotCount: 1,
+            mutualConnectionsCount: 1,
+            sharedPastEventsCount: 2,
+            ageRangeCode: "70-79",
+          },
+          evidence: [
+            {
+              evidenceId: "ev_01",
+              factCode: "EXPLICIT_INTEREST_MATCH",
+              factDetail: { interestTag: "lettura" },
+            },
+            {
+              evidenceId: "ev_02",
+              factCode: "MUTUAL_CONNECTION_BRIDGE",
+              factDetail: { mutualConnectionsCount: 1 },
+            },
+            {
+              evidenceId: "ev_03",
+              factCode: "CO_ATTENDANCE_HISTORY",
+              factDetail: { sharedPastEventsCount: 2 },
+            },
+          ],
+        },
+      ],
+    },
+    pseudonymMap: {
+      opt_1: {
+        targetType: "discoverable_person",
+        targetUserId: "usr_carlo",
+        person: {
+          userId: "usr_carlo",
+          displayName: "Carlo Ferri",
+          ageRange: "70-79",
+          neighborhood: "brera",
+          bioIt: "Appassionato di lettura, fotografia e laboratori tranquilli.",
+          sharedInterests: ["lettura"],
+          mutualConnectionsCount: 1,
+          sharedPastEventsCount: 2,
+        },
+      },
+    },
+  };
+}
+
+function buildSyntheticMaintainRelationshipsEnvelope(): ServerPlanningEnvelope {
+  return {
+    envelopeId: "ctx_smoke_neighbors_01",
+    sessionUserId: "usr_maria",
+    createdAt: "2026-12-02T10:05:00Z",
+    expiresAt: "2026-12-02T10:20:00Z",
+    stateFingerprint: "fp_smoke_neighbors_01",
+    plannerContext: {
+      contextId: "ctx_smoke_neighbors_01",
+      objective: {
+        objectiveType: "organize_neighbors_activity",
+        preferredDayGroup: "weekday",
+        strictTimeConstraint: false,
+        maxSelections: 1,
+      },
+      principles: SYNTHETIC_PLANNER_CONTEXT.principles,
+      userProfileSummary: SYNTHETIC_PLANNER_CONTEXT.userProfileSummary,
+      feasibleOptions: [
+        {
+          optionToken: "opt_1",
+          optionType: "neighbor_activity_bundle",
+          categoryTag: "caffe_chiacchiere",
+          noveltyBucket: "familiar",
+          engineScore: 0.88,
+          engineRank: 1,
+          timeWindowCode: "weekday_morning",
+          zoneProximity: "same_zone",
+          optionSignals: {
+            invitedCount: 2,
+            totalGroupSize: 3,
+            confirmedSlotCompatibleCount: 2,
+            unknownAvailabilityCount: 1,
+            consentedInterestCount: 2,
+            sharedInterestTags: ["caffe_chiacchiere"],
+            accessibilityTags: [
+              "senza_barriere",
+              "posti_a_sedere",
+              "piccolo_gruppo",
+            ],
+            createsNewEvent: true,
+            hasQuietConnectionIncluded: true,
+          },
+          evidence: [
+            {
+              evidenceId: "ev_07",
+              factCode: "GROUP_SLOT_COMPATIBILITY",
+              factDetail: {
+                confirmedCompatibleCount: 2,
+                unknownAvailabilityCount: 1,
+                totalGroupSize: 3,
+                timeWindowCode: "weekday_morning",
+              },
+            },
+            {
+              evidenceId: "ev_08",
+              factCode: "GROUP_SHARED_AFFINITY",
+              factDetail: {
+                sharedInterestTag: "caffe_chiacchiere",
+                consentedMemberCount: 2,
+              },
+            },
+            {
+              evidenceId: "ev_09",
+              factCode: "RELATIONSHIP_MAINTENANCE_DUE",
+              factDetail: { daysBucket: "over_21_days" },
+            },
+          ],
+        },
+      ],
+    },
+    pseudonymMap: {
+      opt_1: SYNTHETIC_NEIGHBOR_HYDRATION_TARGET,
+    },
+  };
+}
+
+async function verifyFallbackOnApiFailure(): Promise<void> {
+  const failingClient = new GeminiOrganizerClient({
+    apiKey: "synthetic-failure-probe",
+    model: "synthetic-probe-model",
+    maxRateLimitRetries: 0,
+    fetchImpl: async () =>
+      new Response("Rate limit exceeded", {
+        status: 429,
+        headers: { "Retry-After": "10" },
+      }),
+  });
+
+  const fallbackRes = await organizeFromEnvelope(
+    SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+    {
+      llmClient: failingClient,
+      proposalIdFactory: (i) => `prop_fallback_${i + 1}`,
+    },
+  );
+
+  OrganizationPlanDTOSchema.parse(fallbackRes.plan);
+  for (const rec of fallbackRes.persistableRecords) {
+    PersistableProposalRecordSchema.parse(rec);
+  }
+
+  if (
+    fallbackRes.plan.decisionSource !== "deterministic_fallback" ||
+    fallbackRes.plan.fallbackReasonCode !== "PROVIDER_ERROR" ||
+    !fallbackRes.diagnostics.rateLimited
+  ) {
+    throw new Error("Fallback verification on simulated HTTP 429 failed.");
+  }
+
+  console.log(
+    `[PASS] Fallback on API failure (HTTP 429): decisionSource=${fallbackRes.plan.decisionSource}, fallbackReasonCode=${fallbackRes.plan.fallbackReasonCode}, proposals=${fallbackRes.plan.proposals.length}`,
+  );
+}
+
+async function main(): Promise<void> {
+  loadDotEnvLocal();
+
+  // Always verify fallback resilience first (zero external call)
+  await verifyFallbackOnApiFailure();
+
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    console.log(
+      "[SKIP] GEMINI_API_KEY is not configured in .env.local or shell environment.",
+    );
+    console.log(
+      "       Insert GEMINI_API_KEY=<your-key> into .env.local and re-run `npx tsx src/planner/smokeCheck.ts`.",
+    );
+    process.exitCode = 2;
+    return;
+  }
+
+  // 1. Verify API authentication & discover available models
+  const modelsResult = await listAvailableGeminiModels({
+    apiKey,
+    timeoutMs: 8000,
+  });
+
+  if (!modelsResult.ok) {
+    console.error(
+      `[FAIL] Model discovery failed: ${modelsResult.reasonCode} — ${modelsResult.detail}`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const flashModels = modelsResult.models.filter(
+    (m) =>
+      m.id.toLowerCase().includes("flash") &&
+      m.supportedGenerationMethods.includes("generateContent"),
+  );
+  console.log(
+    `[PASS] API authentication succeeded. Total models=${modelsResult.models.length}, Flash generateContent models=${flashModels.length}`,
+  );
+  console.log(
+    `       Available Flash models: ${flashModels.map((m) => m.id).join(", ") || "(none)"}`,
+  );
+
+  const configuredModel = normalizeGeminiModelId(process.env.LLM_MODEL);
+  let activeModelId = configuredModel;
+
+  if (activeModelId) {
+    const found = modelsResult.models.find(
+      (m) =>
+        m.id === activeModelId &&
+        m.supportedGenerationMethods.includes("generateContent"),
+    );
+    if (!found) {
+      const recommended = selectRecommendedFlashModel(modelsResult.models);
+      console.error(
+        `[FAIL] Configured LLM_MODEL='${activeModelId}' is not available for generateContent with this API key.`,
+      );
+      if (recommended) {
+        console.error(
+          `       Recommended available Flash model: ${recommended.id}`,
+        );
+      }
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`[PASS] Configured LLM_MODEL verified available: ${activeModelId}`);
+  } else {
+    const recommended = selectRecommendedFlashModel(modelsResult.models);
+    if (!recommended) {
+      console.error(
+        "[FAIL] No eligible Flash-class generateContent model found for this API key.",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    activeModelId = recommended.id;
+    console.log(
+      `[INFO] LLM_MODEL not set; auto-selected verified Flash model for smoke test: ${activeModelId}`,
+    );
+    console.log(
+      `       Set LLM_MODEL=${activeModelId} in .env.local to lock this verified model.`,
+    );
+  }
+
+  // 2. Live structured output smoke tests across all 3 social strategies (synthetic data ONLY)
+  const client = new GeminiOrganizerClient({
+    apiKey,
+    model: activeModelId,
+    timeoutMs: 5000,
+  });
+
+  const scenarios: Array<{ label: string; envelope: ServerPlanningEnvelope }> = [
+    {
+      label: "Strategy 3 — Hobby exploration & Daily Question priority",
+      envelope: SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+    },
+    {
+      label: "Strategy 2 — Discover new people through shared interests",
+      envelope: buildSyntheticDiscoverPeopleEnvelope(),
+    },
+    {
+      label: "Strategy 1 — Maintain existing relationships (neighbor draft)",
+      envelope: buildSyntheticMaintainRelationshipsEnvelope(),
+    },
+  ];
+
+  let allPassed = true;
+  for (const scenario of scenarios) {
+    const started = Date.now();
+    const result = await organizeFromEnvelope(scenario.envelope, {
+      llmClient: client,
+      proposalIdFactory: (i) => `prop_smoke_${i + 1}`,
+    });
+    const latencyMs = Date.now() - started;
+
+    OrganizationPlanDTOSchema.parse(result.plan);
+    for (const rec of result.persistableRecords) {
+      PersistableProposalRecordSchema.parse(rec);
+    }
+
+    if (result.plan.decisionSource !== "llm_organizer") {
+      allPassed = false;
+      console.error(
+        `[FAIL] ${scenario.label} fell back to ${result.plan.decisionSource} (${result.plan.fallbackReasonCode}) in ${latencyMs}ms`,
+      );
+      if (result.diagnostics.providerDetail) {
+        console.error(`       Provider detail: ${result.diagnostics.providerDetail}`);
+      }
+      if (result.diagnostics.validationFailures.length > 0) {
+        console.error(
+          `       Validation failures: ${JSON.stringify(result.diagnostics.validationFailures)}`,
+        );
+      }
+      continue;
+    }
+
+    const summary = result.plan.proposals
+      .map(
+        (p) =>
+          `rank#${p.engineRank}(${p.balanceGoal}/${p.overrideTopRankReason}, evidence=${p.citedEvidenceIds.join(",")})`,
+      )
+      .join(" | ");
+    console.log(
+      `[PASS] ${scenario.label} (${latencyMs}ms): decisionSource=llm_organizer, proposals=[${summary}]`,
+    );
+  }
+
+  if (!allPassed) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error(
+    "[FAIL] Unexpected smoke check error:",
+    error instanceof Error ? error.message : "unknown error",
+  );
+  process.exitCode = 1;
+});
