@@ -2,19 +2,18 @@ import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { SYNTHETIC_SESSION_RESPONSE, type PersistableProposalRecord } from "@/contracts";
+import { SYNTHETIC_EVENT_SUMMARY_WALK, SYNTHETIC_SESSION_RESPONSE, type PersistableProposalRecord } from "@/contracts";
 import { getDb } from "@/db/client";
 import * as schema from "@/db/schema";
-import { ne } from "drizzle-orm";
-import { events, profiles, questions } from "@/db/schema";
+import { events, participations, profiles, proposals, questions, users } from "@/db/schema";
 import { seedDemo } from "@/db/seed";
 import { readProfile } from "@/domain/profile";
 import { recordAnswer, todayQuestion } from "@/services/daily-question";
 import { buildPlanningEnvelope } from "@/engine";
 import { plannerProposalService } from "@/services/planner-proposals";
-import { invitationsFor, respondInvitation } from "@/services/social";
+import { invitationsFor, requestConnection, respondConnection, respondInvitation } from "@/services/social";
 
 const directory = mkdtempSync(join(tmpdir(), "vicini-proposal-test-"));
 const database = join(directory, "test.db");
@@ -85,6 +84,88 @@ it("checks current consent and independently enrolls invitees after an idempoten
   if (!invitation) throw new Error("Missing invitation");
   expect(invitation.status).toBe("pending");
   expect(respondInvitation("usr_anna", invitation.id, "accept")).toMatchObject({ status: "accepted", participantCount: 2 });
+});
+
+it("returns public event proposals for social expansion and never recommends people", async () => {
+  const db = getDb();
+  const now = new Date();
+  const eventId = SYNTHETIC_EVENT_SUMMARY_WALK.id;
+  for (const [index, displayName] of ["Elena", "Paolo", "Marta", "Gino"].entries()) {
+    const userId = `usr_event_guest_${index}`;
+    db.insert(users).values({ id: userId, email: `${userId}@example.invalid`, role: "senior", displayName,
+      demoNote: "Synthetic social expansion test", createdAt: now.toISOString() }).onConflictDoNothing().run();
+    db.insert(profiles).values({ userId, ageRange: "70-79", neighborhood: "porta_venezia", updatedAt: now.toISOString() })
+      .onConflictDoNothing().run();
+    db.insert(participations).values({ eventId, userId, status: "joined", joinedAt: now.toISOString(), updatedAt: now.toISOString() })
+      .onConflictDoNothing().run();
+  }
+  db.update(profiles).set({ showInEventLists: false }).where(eq(profiles.userId, "usr_event_guest_3")).run();
+  // The event organizer and Anna are accepted connections. Three additional
+  // opted-in participants form the aggregate; a fourth has opted out.
+  db.insert(participations).values({ eventId, userId: "usr_anna", status: "joined", joinedAt: now.toISOString(), updatedAt: now.toISOString() })
+    .onConflictDoNothing().run();
+
+  const actor = SYNTHETIC_SESSION_RESPONSE.activeUser!;
+  const meetPeople = buildPlanningEnvelope(actor.userId, {
+    objective: { objectiveType: "meet_new_people_via_activity", maxSelections: 5,
+      preferredDayGroup: "any", strictTimeConstraint: false },
+  }, now);
+  const eventTarget = Object.values(meetPeople.pseudonymMap).find((target) => target.targetType === "existing_event" && target.eventId === eventId);
+  expect(eventTarget?.targetType).toBe("existing_event");
+  expect(meetPeople.plannerContext.feasibleOptions.every((option) => option.optionType === "existing_event")).toBe(true);
+  const socialCandidate = meetPeople.plannerContext.feasibleOptions.find((option) => {
+    const target = meetPeople.pseudonymMap[option.optionToken];
+    return option.optionType === "existing_event" && target?.targetType === "existing_event" && target.eventId === eventId;
+  });
+  expect(socialCandidate?.optionSignals).toMatchObject({ newPeopleCount: 3 });
+  expect(socialCandidate?.evidence).toContainEqual(expect.objectContaining({ factCode: "NEW_PEOPLE_OPPORTUNITY", factDetail: { newPeopleCount: 3 } }));
+  expect(JSON.stringify(meetPeople)).not.toContain("usr_event_guest_");
+  expect(JSON.stringify(meetPeople)).not.toContain("Elena");
+  const proposal = {
+    proposalId: "prop_social_event", envelopeId: meetPeople.envelopeId, ownerUserId: actor.userId,
+    objectiveType: "meet_new_people_via_activity" as const, proposalType: "existing_event" as const,
+    requiresConfirmationAction: "join_event" as const, stateFingerprint: meetPeople.stateFingerprint,
+    createdAt: meetPeople.createdAt, expiresAt: meetPeople.expiresAt,
+    authoritativeTarget: { action: "join_event" as const, eventId },
+  };
+  await plannerProposalService.savePendingProposals([proposal]);
+  const confirmed = await plannerProposalService.confirmProposal(actor.userId, { proposalId: proposal.proposalId });
+  const replay = await plannerProposalService.confirmProposal(actor.userId, { proposalId: proposal.proposalId });
+  expect(confirmed.action).toBe("join_event");
+  expect(replay).toEqual({ ...confirmed, idempotentReplay: true });
+
+  const socialGoal = buildPlanningEnvelope(actor.userId, {
+    objective: { objectiveType: "discover_activities", socialGoal: "meet_new_people_via_events", maxSelections: 5,
+      preferredDayGroup: "any", strictTimeConstraint: false },
+  }, now);
+  expect(socialGoal.plannerContext.feasibleOptions.length).toBeGreaterThan(0);
+  expect(socialGoal.plannerContext.feasibleOptions.every((option) => option.optionType === "existing_event")).toBe(true);
+});
+
+it("keeps explicit connection management independent of the Planner", () => {
+  const request = requestConnection("usr_maria", "usr_carlo");
+  expect(request).toMatchObject({ targetUserId: "usr_carlo", status: "pending" });
+  expect(respondConnection("usr_carlo", request.relationshipId, "accept")).toEqual({
+    relationshipId: request.relationshipId, status: "accepted",
+  });
+});
+
+it("rejects legacy pending person-targeted proposals without creating a connection", async () => {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const legacy = {
+    proposalId: "prop_legacy_person", envelopeId: "ctx_legacy_123", ownerUserId: "usr_maria",
+    objectiveType: "discover_people", proposalType: "discoverable_person", requiresConfirmationAction: "request_connection",
+    stateFingerprint: "legacy-fingerprint", createdAt: now, expiresAt: new Date(Date.now() + 60000).toISOString(),
+    authoritativeTarget: { action: "request_connection", targetUserId: "usr_carlo" },
+  };
+  db.insert(proposals).values({ proposalId: "prop_legacy_person", ownerUserId: "usr_maria", snapshot: legacy as never,
+    status: "pending", expiresAt: legacy.expiresAt }).run();
+  const before = db.select().from(schema.relationships).all().length;
+  expect(() => plannerProposalService.confirmProposal("usr_maria", { proposalId: "prop_legacy_person" }))
+    .toThrow(expect.objectContaining({ code: "PROPOSAL_STALE" }));
+  expect(db.select().from(schema.relationships).all()).toHaveLength(before);
+  expect(db.select().from(proposals).where(eq(proposals.proposalId, "prop_legacy_person")).get()?.status).toBe("pending");
 });
 
 

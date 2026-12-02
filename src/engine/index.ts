@@ -5,7 +5,7 @@ import { getDb } from "../db/client";
 import { users } from "../db/schema";
 import { ApiError } from "../domain/errors";
 import { readProfile } from "../domain/profile";
-import { discoverEvents, discoverPeople } from "./discovery";
+import { discoverEvents } from "./discovery";
 import { rankOptions } from "./options";
 import { planNeighbors } from "./planning";
 import { connectionsFor } from "./social-graph";
@@ -17,16 +17,14 @@ export function buildPlanningEnvelope(sessionUserId: string, request: OrganizeRe
     const me = readProfile(user.id, db, now);
     const actor = { userId: user.id, role: user.role, displayName: user.displayName,
       timezone: user.timezone, neighborhood: me.profile.neighborhood };
-    const { connected, related } = connectionsFor(db, actor.userId);
+    const { connected } = connectionsFor(db, actor.userId);
     if (request.neighborConnectionIds?.some((id) => !connected.has(id))) {
       throw new ApiError("NOT_CONNECTED", "Scegli solo i tuoi contatti.");
     }
     const objective = request.objective;
     const excludes = new Set(request.excludeIds);
-    const people = objective.objectiveType === "discover_people";
     const groups = objective.objectiveType === "organize_neighbors_activity" || objective.objectiveType === "maintain_relationships";
-    const pool = people ? discoverPeople(db, me, related, excludes, now) : groups
-      ? planNeighbors(db, actor, me, request, connected, now)
+    const pool = groups ? planNeighbors(db, actor, me, request, connected, now)
       : discoverEvents(db, actor, me, request, connected, excludes, now);
     const { feasibleOptions, pseudonymMap } = rankOptions(pool);
     const envelopeId = "ctx_" + randomUUID();
@@ -36,7 +34,7 @@ export function buildPlanningEnvelope(sessionUserId: string, request: OrganizeRe
     return ServerPlanningEnvelopeSchema.parse({
       envelopeId, sessionUserId: actor.userId, createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + 15 * 60000).toISOString(),
       stateFingerprint: fingerprint, pseudonymMap,
-      ...(!feasibleOptions.length ? { emptyReasonCode: people ? "NO_DISCOVERABLE_PEOPLE" :
+      ...(!feasibleOptions.length ? { emptyReasonCode:
         groups ? connected.size ? "NO_COMPATIBLE_TIME_SLOTS" : "NO_CONSENTED_NEIGHBORS" : "NO_UPCOMING_EVENTS" } : {}),
       plannerContext: {
         contextId: envelopeId, objective,
