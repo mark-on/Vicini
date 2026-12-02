@@ -105,7 +105,7 @@ export default function LeafletEventMap({
         zoom={zoom}
         zoomControl={false}
         scrollWheelZoom={false}
-        className="h-[360px] w-full sm:h-[420px]"
+        className="h-[56dvh] min-h-[380px] max-h-[540px] w-full"
         aria-label="Mappa interattiva degli eventi di quartiere"
       >
         <TileLayer
