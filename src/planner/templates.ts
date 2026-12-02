@@ -67,6 +67,7 @@ export function renderEvidenceReasonIt(item: EvidenceItemDTO): string {
 export function renderOverallStrategyIt(
   goal: BalanceGoalCode,
   adaptedFromDailyQuestion: boolean,
+  adaptedFromTodaysDailyQuestion = false,
 ): string {
   switch (goal) {
     case "MAINTAIN_RELATIONSHIPS":
@@ -74,9 +75,11 @@ export function renderOverallStrategyIt(
     case "EXPAND_SOCIAL_CIRCLE":
       return "Abbiamo scelto proposte accoglienti per fare nuove conoscenze nel quartiere a partire dai tuoi interessi, senza alcuna pressione.";
     case "GENTLE_NOVELTY":
-      return adaptedFromDailyQuestion
+      return adaptedFromTodaysDailyQuestion
         ? "Abbiamo unito una piccola novità in linea con la tua risposta di oggi ad attività vicine ai tuoi interessi abituali."
-        : "Abbiamo affiancato una piccola novità compatibile con i tuoi gusti ad attività familiari e rilassate.";
+        : adaptedFromDailyQuestion
+          ? "Abbiamo unito una piccola novità in linea con una tua risposta recente ad attività vicine ai tuoi interessi abituali."
+          : "Abbiamo affiancato una piccola novità compatibile con i tuoi gusti ad attività familiari e rilassate.";
     case "GROUP_HARMONY":
       return "Ecco una proposta equilibrata da preparare con i tuoi vicini. Nessun evento o invito viene creato prima della tua conferma.";
     case "COMFORT_AND_FAMILIARITY":

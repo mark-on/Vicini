@@ -25,6 +25,7 @@ export interface LLMDecisionClient {
 }
 
 export interface GeminiClientConfig {
+  provider?: string;
   apiKey?: string;
   model?: string;
   timeoutMs?: number;
@@ -89,16 +90,27 @@ export function normalizeGeminiModelId(rawModel?: string): string | undefined {
 
 /**
  * Reads runtime Google Gemini API configuration strictly from server-side
- * environment variables (`GEMINI_API_KEY` and `LLM_MODEL`).
- * Never hardcodes an unverified model identifier and supports Gemini as the
- * single external runtime LLM provider.
+ * environment variables (`VICINI_LLM_PROVIDER`, `VICINI_LLM_MODEL` with
+ * `LLM_MODEL` backward-compatible alias, and `GEMINI_API_KEY`).
+ * Honors explicit provider disablement (e.g. `VICINI_LLM_PROVIDER=""` or non-gemini).
  */
 export function readGeminiConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): GeminiClientConfig {
+  const hasExplicitProvider = Object.prototype.hasOwnProperty.call(
+    env,
+    "VICINI_LLM_PROVIDER",
+  );
+  const rawProvider = hasExplicitProvider
+    ? (env.VICINI_LLM_PROVIDER?.trim().toLowerCase() ?? "")
+    : undefined;
+
   return {
+    provider: rawProvider,
     apiKey: env.GEMINI_API_KEY?.trim() || undefined,
-    model: normalizeGeminiModelId(env.LLM_MODEL),
+    model:
+      normalizeGeminiModelId(env.VICINI_LLM_MODEL) ??
+      normalizeGeminiModelId(env.LLM_MODEL),
     timeoutMs: DEFAULT_TIMEOUT_MS,
   };
 }
@@ -374,6 +386,7 @@ export function selectRecommendedFlashModel(
  * HTTP 429 rate-limit handling with cooldown guard, and thought-part filtering.
  */
 export class GeminiOrganizerClient implements LLMDecisionClient {
+  private readonly provider?: string;
   private readonly apiKey?: string;
   private readonly model?: string;
   private readonly timeoutMs: number;
@@ -387,6 +400,7 @@ export class GeminiOrganizerClient implements LLMDecisionClient {
   private rateLimitedUntilMs = 0;
 
   constructor(config: GeminiClientConfig = readGeminiConfigFromEnv()) {
+    this.provider = config.provider?.trim().toLowerCase();
     this.apiKey = config.apiKey?.trim() || undefined;
     this.model = normalizeGeminiModelId(config.model);
     this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -394,7 +408,8 @@ export class GeminiOrganizerClient implements LLMDecisionClient {
       /\/+$/,
       "",
     );
-    this.fetchImpl = config.fetchImpl ?? fetch;
+    this.fetchImpl =
+      config.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.maxRateLimitRetries =
       config.maxRateLimitRetries ?? DEFAULT_MAX_RATE_LIMIT_RETRIES;
     this.maxInlineRetryDelayMs =
@@ -408,12 +423,23 @@ export class GeminiOrganizerClient implements LLMDecisionClient {
   async decide(
     plannerContext: PlannerContextDTO,
   ): Promise<LLMProviderCallResult> {
+    if (this.provider !== undefined && this.provider !== "gemini") {
+      return {
+        ok: false,
+        reasonCode: "PROVIDER_UNCONFIGURED",
+        detail:
+          this.provider === ""
+            ? "Runtime LLM provider is explicitly disabled via VICINI_LLM_PROVIDER."
+            : `Configured VICINI_LLM_PROVIDER '${this.provider}' is not enabled for Gemini runtime.`,
+      };
+    }
+
     if (!this.apiKey || !this.model) {
       return {
         ok: false,
         reasonCode: "PROVIDER_UNCONFIGURED",
         detail:
-          "Runtime Gemini API credentials (GEMINI_API_KEY) or model identifier (LLM_MODEL) are not configured.",
+          "Runtime Gemini API credentials (GEMINI_API_KEY) or model identifier (VICINI_LLM_MODEL / LLM_MODEL) are not configured.",
       };
     }
 

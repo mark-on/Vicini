@@ -10,8 +10,29 @@ import {
   buildEmptyOrganizationPlan,
   hydrateOrganizationPlan,
 } from "./hydrator";
-import { GeminiOrganizerClient, type LLMDecisionClient } from "./llmClient";
-import { validateDecision, type ValidationFailure } from "./validator";
+import {
+  GeminiOrganizerClient,
+  readGeminiConfigFromEnv,
+  type LLMDecisionClient,
+} from "./llmClient";
+import {
+  pruneInvalidOptionsForFallback,
+  validateDecision,
+  type ValidationFailure,
+} from "./validator";
+
+const sharedDefaultClients = new Map<string, GeminiOrganizerClient>();
+
+function getSharedDefaultGeminiClient(): GeminiOrganizerClient {
+  const cfg = readGeminiConfigFromEnv();
+  const cacheKey = `${cfg.provider ?? "unset"}|${cfg.model ?? ""}|${cfg.apiKey ?? ""}`;
+  let client = sharedDefaultClients.get(cacheKey);
+  if (!client) {
+    client = new GeminiOrganizerClient(cfg);
+    sharedDefaultClients.set(cacheKey, client);
+  }
+  return client;
+}
 
 export interface OrganizerDiagnostics {
   llmAttempted: boolean;
@@ -63,7 +84,7 @@ export async function organizeFromEnvelope(
     };
   }
 
-  const llmClient = deps.llmClient ?? new GeminiOrganizerClient();
+  const llmClient = deps.llmClient ?? getSharedDefaultGeminiClient();
 
   // Step 2: Invoke single runtime LLM with ONLY pseudonymized PlannerContextDTO
   const providerResult = await llmClient.decide(envelope.plannerContext);
@@ -108,10 +129,28 @@ export async function organizeFromEnvelope(
     retryAfterMs = providerResult.retryAfterMs;
   }
 
-  // Step 3: Deterministic fallback MUST pass through the exact same Layer 4 Validator
-  const fallbackDecision = deterministicFallbackOrganizer(
-    envelope.plannerContext,
-  );
+  // Step 3: Prune live-invalid targets, then run deterministic fallback through the exact same Layer 4 Validator
+  const prunedContext = pruneInvalidOptionsForFallback(envelope, nowIso);
+  if (prunedContext.feasibleOptions.length === 0) {
+    const safeEmpty = buildEmptyOrganizationPlan(
+      envelope,
+      "CONSTRAINTS_TOO_NARROW",
+    );
+    return {
+      ...safeEmpty,
+      diagnostics: {
+        llmAttempted:
+          providerResult.ok || fallbackReasonCode !== "PROVIDER_UNCONFIGURED",
+        llmModel,
+        validationFailures,
+        providerDetail,
+        rateLimited,
+        retryAfterMs,
+      },
+    };
+  }
+
+  const fallbackDecision = deterministicFallbackOrganizer(prunedContext);
   const validatedFallback = validateDecision(
     fallbackDecision,
     envelope,

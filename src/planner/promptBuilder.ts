@@ -4,6 +4,7 @@ import {
   PlannerContextDTOSchema,
   type PlannerContextDTO,
 } from "@/contracts";
+import { getEffectiveMaxSelections } from "./coherenceMatrix";
 
 export interface BuiltPlannerPrompt {
   systemInstruction: string;
@@ -31,7 +32,7 @@ export function buildPlannerSystemPrompt(): string {
     "- You MAY select an option ranked below engineRank 1 when qualitatively justified by its evidence (for example: today's Daily Question alignment, gentler social pressure, better novelty balance, stronger group harmony, or relationship continuity).",
     "- NEVER invent optionTokens or evidenceIds. Every citedEvidenceId MUST belong to that exact option's own evidence array (1 to 3 unique IDs per selection).",
     "- Respect user autonomy: if effective novelty (objective.noveltyOverride ?? userProfileSummary.noveltyPreference) is 'familiar', do NOT push stretch novelty over comfortable options.",
-    "- Respect socialActivityPace: when 'low', favor calm, small-group, accessible options.",
+    "- Respect socialActivityPace and recentDeclineCount: when socialActivityPace is 'low' OR recentDeclineCount >= 3, select at most 2 calm, low-pressure, accessible options (favoring ACCESSIBILITY_FIT, LOW_PRESSURE_SMALL_GROUP, COMFORT_AND_FAMILIARITY). Never treat declined suggestions as evidence of loneliness or pressure the user.",
     "- Coherence rules for overrideTopRankReason:",
     "  * NONE_TOP_RANK: ONLY when engineRank === 1.",
     "  * DAILY_QUESTION_PRIORITY: engineRank > 1 AND cite DAILY_QUESTION_ALIGNMENT.",
@@ -68,7 +69,7 @@ export function buildLLMDecisionJsonSchema(
     ),
   );
   const maxSelections = Math.min(
-    plannerContext.objective.maxSelections,
+    getEffectiveMaxSelections(plannerContext),
     Math.max(1, optionTokens.length),
   );
 

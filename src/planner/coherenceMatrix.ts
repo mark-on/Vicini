@@ -2,6 +2,7 @@ import type {
   CandidateOption,
   EvidenceFactCode,
   EvidenceItemDTO,
+  LLMDecisionDTO,
   LLMDecisionSelection,
   PlannerContextDTO,
 } from "@/contracts";
@@ -10,6 +11,26 @@ export interface CoherenceCheckResult {
   valid: boolean;
   code?: string;
   message?: string;
+}
+
+export function getEffectiveNoveltyPreference(
+  plannerContext: PlannerContextDTO,
+): PlannerContextDTO["userProfileSummary"]["noveltyPreference"] {
+  return (
+    plannerContext.objective.noveltyOverride ??
+    plannerContext.userProfileSummary.noveltyPreference
+  );
+}
+
+export function getEffectiveMaxSelections(
+  plannerContext: PlannerContextDTO,
+): number {
+  const isLowPressure =
+    plannerContext.userProfileSummary.socialActivityPace === "low" ||
+    plannerContext.userProfileSummary.recentDeclineCount >= 3;
+  return isLowPressure
+    ? Math.min(plannerContext.objective.maxSelections, 2)
+    : plannerContext.objective.maxSelections;
 }
 
 function hasFact(
@@ -46,6 +67,23 @@ export function checkOverrideTopRankCoherence(
       valid: false,
       code: "OVERRIDE_REASON_ON_TOP_RANK",
       message: `${reason} requires engineRank > 1 (got ${option.engineRank}).`,
+    };
+  }
+
+  const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
+  const hasFamiliarAlternative = plannerContext.feasibleOptions.some(
+    (opt) => opt.noveltyBucket === "familiar",
+  );
+  if (
+    effectiveNovelty === "familiar" &&
+    option.noveltyBucket === "stretch" &&
+    hasFamiliarAlternative
+  ) {
+    return {
+      valid: false,
+      code: "OVERRIDE_VIOLATES_FAMILIAR_AUTONOMY",
+      message:
+        "Overriding to a stretch option is not permitted when effective novelty preference is 'familiar' and familiar alternatives exist.",
     };
   }
 
@@ -177,7 +215,16 @@ export function checkBalanceGoalCoherence(
               "EXPAND_SOCIAL_CIRCLE requires discoverable_person, NEW_PEOPLE_OPPORTUNITY, or MUTUAL_CONNECTION_BRIDGE.",
           };
 
-    case "GENTLE_NOVELTY":
+    case "GENTLE_NOVELTY": {
+      const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
+      if (effectiveNovelty === "familiar" && option.noveltyBucket === "stretch") {
+        return {
+          valid: false,
+          code: "BALANCE_GOAL_VIOLATES_FAMILIAR_AUTONOMY",
+          message:
+            "GENTLE_NOVELTY on a stretch option is not permitted when effective novelty preference is 'familiar'.",
+        };
+      }
       return option.noveltyBucket === "stretch" ||
         hasFact(
           citedItems,
@@ -191,6 +238,7 @@ export function checkBalanceGoalCoherence(
             message:
               "GENTLE_NOVELTY requires stretch bucket, DAILY_QUESTION_ALIGNMENT, or GENTLE_AFFINITY_BRIDGE.",
           };
+    }
 
     case "GROUP_HARMONY":
       return option.optionType === "neighbor_activity_bundle" &&
@@ -237,4 +285,44 @@ export function checkBalanceGoalCoherence(
               "COLD_START_WELCOMING requires dataSufficiency to be 'cold_start' or 'limited'.",
           };
   }
+}
+
+/**
+ * Validates that `overallBalanceGoal` is coherently supported by the validated
+ * selections and does not contradict the selected strategy or user autonomy.
+ */
+export function checkOverallBalanceGoalCoherence(
+  decision: LLMDecisionDTO,
+  resolvedSelections: ReadonlyArray<{
+    option: CandidateOption;
+    selection: LLMDecisionSelection;
+  }>,
+  plannerContext: PlannerContextDTO,
+): CoherenceCheckResult {
+  const selectionGoals = resolvedSelections.map(
+    (item) => item.selection.balanceGoal,
+  );
+  if (!selectionGoals.includes(decision.overallBalanceGoal)) {
+    return {
+      valid: false,
+      code: "OVERALL_BALANCE_GOAL_CONTRADICTION",
+      message: `overallBalanceGoal '${decision.overallBalanceGoal}' is not supported by any validated selection balanceGoal (${selectionGoals.join(", ")}).`,
+    };
+  }
+
+  const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
+  if (
+    effectiveNovelty === "familiar" &&
+    decision.overallBalanceGoal === "GENTLE_NOVELTY" &&
+    resolvedSelections.every((s) => s.option.noveltyBucket === "stretch")
+  ) {
+    return {
+      valid: false,
+      code: "OVERALL_BALANCE_GOAL_VIOLATES_FAMILIAR_AUTONOMY",
+      message:
+        "overallBalanceGoal 'GENTLE_NOVELTY' cannot promote stretch-only options for a 'familiar' user.",
+    };
+  }
+
+  return { valid: true };
 }

@@ -249,18 +249,40 @@ describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
     expect(capturedBody).not.toContain("45.47");
   });
 
-  it("reads GEMINI_API_KEY and LLM_MODEL from env without hardcoding unverified models", async () => {
+  it("reads VICINI_LLM_PROVIDER, VICINI_LLM_MODEL (with LLM_MODEL alias), and GEMINI_API_KEY, honoring explicit disablement", async () => {
     const emptyCfg = readGeminiConfigFromEnv({ NODE_ENV: "test" });
     expect(emptyCfg.apiKey).toBeUndefined();
     expect(emptyCfg.model).toBeUndefined();
+    expect(emptyCfg.provider).toBeUndefined();
 
-    const populatedCfg = readGeminiConfigFromEnv({
+    const canonicalCfg = readGeminiConfigFromEnv({
       NODE_ENV: "test",
+      VICINI_LLM_PROVIDER: "gemini",
+      VICINI_LLM_MODEL: "gemini-3.5-flash-lite",
+      LLM_MODEL: "gemini-2.5-flash",
       GEMINI_API_KEY: "  key-from-env  ",
+    });
+    expect(canonicalCfg.provider).toBe("gemini");
+    expect(canonicalCfg.apiKey).toBe("key-from-env");
+    expect(canonicalCfg.model).toBe("gemini-3.5-flash-lite");
+
+    const aliasCfg = readGeminiConfigFromEnv({
+      NODE_ENV: "test",
+      GEMINI_API_KEY: "key-from-env",
       LLM_MODEL: " models/gemini-2.5-flash ",
     });
-    expect(populatedCfg.apiKey).toBe("key-from-env");
-    expect(populatedCfg.model).toBe("gemini-2.5-flash");
+    expect(aliasCfg.model).toBe("gemini-2.5-flash");
+
+    const disabledCfg = readGeminiConfigFromEnv({
+      NODE_ENV: "test",
+      VICINI_LLM_PROVIDER: "",
+      VICINI_LLM_MODEL: "gemini-3.5-flash-lite",
+      GEMINI_API_KEY: "key-from-env",
+    });
+    const disabledClient = new GeminiOrganizerClient(disabledCfg);
+    const resDisabled = await disabledClient.decide(SYNTHETIC_PLANNER_CONTEXT);
+    expect(resDisabled.ok).toBe(false);
+    if (!resDisabled.ok) expect(resDisabled.reasonCode).toBe("PROVIDER_UNCONFIGURED");
 
     const clientNoKey = new GeminiOrganizerClient({
       apiKey: undefined,
@@ -883,6 +905,273 @@ describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
       const text = renderEvidenceReasonIt(item);
       expect(text.length).toBeGreaterThan(10);
       expect(text).not.toContain("_");
+    }
+  });
+
+  it("persists HTTP 429 cooldown across consecutive default-client organizeFromEnvelope calls", async () => {
+    let fetchCalls = 0;
+    vi.stubEnv("VICINI_LLM_PROVIDER", "gemini");
+    vi.stubEnv("VICINI_LLM_MODEL", "gemini-3.5-flash-lite");
+    vi.stubEnv("GEMINI_API_KEY", "test-persistent-cooldown-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        fetchCalls += 1;
+        return new Response("Rate limit exceeded", {
+          status: 429,
+          headers: { "Retry-After": "30" },
+        });
+      }),
+    );
+
+    try {
+      const first = await organizeFromEnvelope(
+        SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      );
+      expect(first.plan.decisionSource).toBe("deterministic_fallback");
+      expect(first.diagnostics.rateLimited).toBe(true);
+      expect(fetchCalls).toBe(1);
+
+      const second = await organizeFromEnvelope(
+        SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      );
+      expect(second.plan.decisionSource).toBe("deterministic_fallback");
+      expect(second.diagnostics.rateLimited).toBe(true);
+      expect(fetchCalls).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("prunes stale option 1 in deterministic fallback and preserves valid option 2", async () => {
+    const walkTarget = SYNTHETIC_SERVER_PLANNING_ENVELOPE.pseudonymMap.opt_1!;
+    if (walkTarget.targetType !== "existing_event") {
+      throw new Error("Expected existing_event target");
+    }
+
+    const partialStaleEnvelope: ServerPlanningEnvelope = {
+      ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      pseudonymMap: {
+        ...SYNTHETIC_SERVER_PLANNING_ENVELOPE.pseudonymMap,
+        opt_1: {
+          ...walkTarget,
+          event: { ...walkTarget.event, spotsRemaining: 0 },
+        },
+      },
+    };
+
+    const res = await organizeFromEnvelope(partialStaleEnvelope, {
+      llmClient: {
+        decide: async () => ({
+          ok: false,
+          reasonCode: "PROVIDER_UNCONFIGURED",
+          detail: "offline",
+        }),
+      },
+    });
+
+    expect(res.plan.status).toBe("proposals_ready");
+    expect(res.plan.decisionSource).toBe("deterministic_fallback");
+    expect(res.plan.proposals).toHaveLength(1);
+    expect(res.plan.proposals[0]?.proposalType).toBe("existing_event");
+    if (res.plan.proposals[0]?.proposalType === "existing_event") {
+      expect(res.plan.proposals[0].event.id).toBe("evt_ceramica_01");
+    }
+  });
+
+  it("rejects contradictory overallBalanceGoal not supported by validated selections", () => {
+    const contradictoryDecision: LLMDecisionDTO = {
+      overallBalanceGoal: "GENTLE_NOVELTY",
+      selections: [
+        {
+          optionToken: "opt_1",
+          citedEvidenceIds: ["ev_01", "ev_02"],
+          balanceGoal: "COMFORT_AND_FAMILIARITY",
+          overrideTopRankReason: "NONE_TOP_RANK",
+        },
+      ],
+    };
+
+    const check = validateDecision(
+      contradictoryDecision,
+      SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+    );
+    expect(check.valid).toBe(false);
+    if (!check.valid) {
+      expect(check.failures[0]?.code).toBe(
+        "OVERALL_BALANCE_GOAL_CONTRADICTION",
+      );
+    }
+  });
+
+  it("enforces low-pressure autonomy caps (<= 2 proposals) and blocks unauthorized stretch overrides for familiar users", async () => {
+    const threeOptionsContext: PlannerContextDTO = {
+      ...SYNTHETIC_PLANNER_CONTEXT,
+      objective: {
+        ...SYNTHETIC_PLANNER_CONTEXT.objective,
+        maxSelections: 4,
+      },
+      userProfileSummary: {
+        ...SYNTHETIC_PLANNER_CONTEXT.userProfileSummary,
+        noveltyPreference: "familiar",
+        socialActivityPace: "low",
+        recentDeclineCount: 3,
+      },
+      feasibleOptions: [
+        SYNTHETIC_PLANNER_CONTEXT.feasibleOptions[0]!,
+        {
+          ...SYNTHETIC_PLANNER_CONTEXT.feasibleOptions[1]!,
+          evidence: [
+            {
+              evidenceId: "ev_06",
+              factCode: "LOW_PRESSURE_SMALL_GROUP",
+              factDetail: { maxParticipants: 6 },
+            },
+          ],
+        },
+        {
+          ...SYNTHETIC_PLANNER_CONTEXT.feasibleOptions[0]!,
+          optionToken: "opt_3",
+          engineRank: 3,
+          engineScore: 0.72,
+          evidence: [
+            {
+              evidenceId: "ev_10",
+              factCode: "LOW_PRESSURE_SMALL_GROUP",
+              factDetail: { maxParticipants: 5 },
+            },
+            {
+              evidenceId: "ev_11",
+              factCode: "EXPLICIT_INTEREST_MATCH",
+              factDetail: { interestTag: "lettura" },
+            },
+          ],
+        },
+      ],
+    };
+
+    const envelope: ServerPlanningEnvelope = {
+      ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      plannerContext: threeOptionsContext,
+      pseudonymMap: {
+        ...SYNTHETIC_SERVER_PLANNING_ENVELOPE.pseudonymMap,
+        opt_3: SYNTHETIC_SERVER_PLANNING_ENVELOPE.pseudonymMap.opt_1!,
+      },
+    };
+
+    // LLM attempting 3 selections in a low-pressure scenario must be rejected
+    const tooManyDecision: LLMDecisionDTO = {
+      overallBalanceGoal: "COMFORT_AND_FAMILIARITY",
+      selections: [
+        {
+          optionToken: "opt_1",
+          citedEvidenceIds: ["ev_01"],
+          balanceGoal: "COMFORT_AND_FAMILIARITY",
+          overrideTopRankReason: "NONE_TOP_RANK",
+        },
+        {
+          optionToken: "opt_2",
+          citedEvidenceIds: ["ev_06"],
+          balanceGoal: "COMFORT_AND_FAMILIARITY",
+          overrideTopRankReason: "LOWER_SOCIAL_PRESSURE_FIT",
+        },
+        {
+          optionToken: "opt_3",
+          citedEvidenceIds: ["ev_10"],
+          balanceGoal: "COMFORT_AND_FAMILIARITY",
+          overrideTopRankReason: "LOWER_SOCIAL_PRESSURE_FIT",
+        },
+      ],
+    };
+    expect(validateDecision(tooManyDecision, envelope).valid).toBe(false);
+
+    // LLM attempting stretch override via LOWER_SOCIAL_PRESSURE_FIT for a familiar user must be rejected
+    const stretchOverrideDecision: LLMDecisionDTO = {
+      overallBalanceGoal: "GENTLE_NOVELTY",
+      selections: [
+        {
+          optionToken: "opt_2",
+          citedEvidenceIds: ["ev_06"],
+          balanceGoal: "GENTLE_NOVELTY",
+          overrideTopRankReason: "LOWER_SOCIAL_PRESSURE_FIT",
+        },
+      ],
+    };
+    const stretchCheck = validateDecision(stretchOverrideDecision, envelope);
+    expect(stretchCheck.valid).toBe(false);
+    if (!stretchCheck.valid) {
+      expect(stretchCheck.failures[0]?.code).toBe(
+        "OVERRIDE_VIOLATES_FAMILIAR_AUTONOMY",
+      );
+    }
+
+    // Fallback caps at <= 2 proposals and chooses only familiar options
+    const fallbackRes = await organizeFromEnvelope(envelope, {
+      llmClient: makeMockClient(stretchOverrideDecision),
+    });
+    expect(fallbackRes.plan.decisionSource).toBe("deterministic_fallback");
+    expect(fallbackRes.plan.proposals.length).toBeLessThanOrEqual(2);
+    expect(
+      fallbackRes.plan.proposals.every((p) => p.noveltyBucket === "familiar"),
+    ).toBe(true);
+  });
+
+  it("uses recent rather than today's wording in overallStrategyIt when Daily Question daysAgo > 0, and rejects already-joined events", async () => {
+    const pastDqEnvelope: ServerPlanningEnvelope = {
+      ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      plannerContext: {
+        ...SYNTHETIC_PLANNER_CONTEXT,
+        feasibleOptions: [
+          SYNTHETIC_PLANNER_CONTEXT.feasibleOptions[0]!,
+          {
+            ...SYNTHETIC_PLANNER_CONTEXT.feasibleOptions[1]!,
+            evidence: [
+              {
+                evidenceId: "ev_04",
+                factCode: "DAILY_QUESTION_ALIGNMENT",
+                factDetail: { interestTag: "laboratorio_creativo", daysAgo: 3 },
+              },
+              SYNTHETIC_PLANNER_CONTEXT.feasibleOptions[1]!.evidence[1]!,
+            ],
+          },
+        ],
+      },
+    };
+
+    const res = await organizeFromEnvelope(pastDqEnvelope, {
+      llmClient: makeMockClient(SYNTHETIC_LLM_DECISION),
+    });
+    expect(res.plan.decisionSource).toBe("llm_organizer");
+    expect(res.plan.adaptedFromDailyQuestion).toBe(true);
+    expect(res.plan.overallStrategyIt).toContain("risposta recente");
+    expect(res.plan.overallStrategyIt).not.toContain("risposta di oggi");
+
+    // Importing smokeCheck must not execute main() automatically
+    const smokeModule = await import("@/planner/smokeCheck");
+    expect(typeof smokeModule.runPlannerSmokeCheck).toBe("function");
+
+    // Already-joined existing_event must be rejected by live validation
+    const walkTarget = SYNTHETIC_SERVER_PLANNING_ENVELOPE.pseudonymMap.opt_1!;
+    if (walkTarget.targetType !== "existing_event") {
+      throw new Error("Expected existing_event target");
+    }
+    const joinedEnvelope: ServerPlanningEnvelope = {
+      ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      pseudonymMap: {
+        ...SYNTHETIC_SERVER_PLANNING_ENVELOPE.pseudonymMap,
+        opt_1: {
+          ...walkTarget,
+          event: { ...walkTarget.event, viewerStatus: "joined" },
+        },
+      },
+    };
+    const joinedCheck = validateDecision(SYNTHETIC_LLM_DECISION, joinedEnvelope);
+    expect(joinedCheck.valid).toBe(false);
+    if (!joinedCheck.valid) {
+      expect(
+        joinedCheck.failures.some((f) => f.code === "LIVE_EVENT_ALREADY_JOINED"),
+      ).toBe(true);
     }
   });
 });

@@ -99,14 +99,20 @@ export function hydrateOrganizationPlan(
   const proposals: HydratedProposalDTO[] = [];
   const persistableRecords: PersistableProposalRecord[] = [];
   let adaptedFromDailyQuestion = false;
+  let adaptedFromTodaysDailyQuestion = false;
 
   for (let i = 0; i < validated.resolvedSelections.length; i += 1) {
     const resolved = validated.resolvedSelections[i]!;
     const { option, target, citedItems, selection } = resolved;
     const proposalId = proposalIdFactory(i);
 
-    if (citedItems.some((ev) => ev.factCode === "DAILY_QUESTION_ALIGNMENT")) {
-      adaptedFromDailyQuestion = true;
+    for (const ev of citedItems) {
+      if (ev.factCode === "DAILY_QUESTION_ALIGNMENT") {
+        adaptedFromDailyQuestion = true;
+        if (ev.factDetail.daysAgo === 0) {
+          adaptedFromTodaysDailyQuestion = true;
+        }
+      }
     }
 
     const reasonsIt = citedItems.map(renderEvidenceReasonIt);
@@ -220,6 +226,7 @@ export function hydrateOrganizationPlan(
     overallStrategyIt: renderOverallStrategyIt(
       validated.decision.overallBalanceGoal,
       adaptedFromDailyQuestion,
+      adaptedFromTodaysDailyQuestion,
     ),
     proposals,
   });

@@ -7,6 +7,10 @@ import type {
   OverrideTopRankReason,
   PlannerContextDTO,
 } from "@/contracts";
+import {
+  getEffectiveMaxSelections,
+  getEffectiveNoveltyPreference,
+} from "./coherenceMatrix";
 
 function findEvidence(
   option: CandidateOption,
@@ -65,9 +69,7 @@ function pickCoherentOverrideReason(
     return { reason: "AVOID_ROUTINE_CLIQUE", requiredEvidence: cliqueBreaker };
   }
 
-  const effectiveNovelty =
-    plannerContext.objective.noveltyOverride ??
-    plannerContext.userProfileSummary.noveltyPreference;
+  const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
   if (effectiveNovelty !== "familiar" && option.noveltyBucket === "stretch") {
     const noveltyEv = findEvidence(
       option,
@@ -86,6 +88,8 @@ function pickCoherentBalanceGoal(
   option: CandidateOption,
   plannerContext: PlannerContextDTO,
 ): { goal: BalanceGoalCode; requiredEvidence?: EvidenceItemDTO } | null {
+  const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
+
   if (option.optionType === "neighbor_activity_bundle") {
     const groupEv = findEvidence(
       option,
@@ -108,7 +112,10 @@ function pickCoherentBalanceGoal(
     "DAILY_QUESTION_ALIGNMENT",
     "GENTLE_AFFINITY_BRIDGE",
   );
-  if (option.noveltyBucket === "stretch" || dqOrBridge) {
+  if (
+    effectiveNovelty !== "familiar" &&
+    (option.noveltyBucket === "stretch" || dqOrBridge)
+  ) {
     return { goal: "GENTLE_NOVELTY", requiredEvidence: dqOrBridge };
   }
 
@@ -121,6 +128,10 @@ function pickCoherentBalanceGoal(
   );
   if (option.noveltyBucket === "familiar" && comfortEv) {
     return { goal: "COMFORT_AND_FAMILIARITY", requiredEvidence: comfortEv };
+  }
+
+  if (effectiveNovelty !== "familiar" && dqOrBridge) {
+    return { goal: "GENTLE_NOVELTY", requiredEvidence: dqOrBridge };
   }
 
   const expandEv = findEvidence(
@@ -159,19 +170,32 @@ function pickCoherentBalanceGoal(
 export function deterministicFallbackOrganizer(
   plannerContext: PlannerContextDTO,
 ): LLMDecisionDTO {
-  const effectiveNovelty =
-    plannerContext.objective.noveltyOverride ??
-    plannerContext.userProfileSummary.noveltyPreference;
+  const effectiveNovelty = getEffectiveNoveltyPreference(plannerContext);
+  const effectiveMaxSelections = getEffectiveMaxSelections(plannerContext);
+  const isLowPressure =
+    plannerContext.userProfileSummary.socialActivityPace === "low" ||
+    plannerContext.userProfileSummary.recentDeclineCount >= 3;
 
   const sorted = [...plannerContext.feasibleOptions].sort((a, b) => {
+    if (effectiveNovelty === "familiar" && a.noveltyBucket !== b.noveltyBucket) {
+      return a.noveltyBucket === "familiar" ? -1 : 1;
+    }
+    if (isLowPressure) {
+      const aCalm = Boolean(
+        findEvidence(a, "ACCESSIBILITY_FIT", "LOW_PRESSURE_SMALL_GROUP"),
+      );
+      const bCalm = Boolean(
+        findEvidence(b, "ACCESSIBILITY_FIT", "LOW_PRESSURE_SMALL_GROUP"),
+      );
+      if (aCalm !== bCalm) {
+        return aCalm ? -1 : 1;
+      }
+    }
     const aHasDq = Boolean(findEvidence(a, "DAILY_QUESTION_ALIGNMENT"));
     const bHasDq = Boolean(findEvidence(b, "DAILY_QUESTION_ALIGNMENT"));
 
     if (effectiveNovelty !== "familiar" && aHasDq !== bHasDq) {
       return aHasDq ? -1 : 1;
-    }
-    if (effectiveNovelty === "familiar" && a.noveltyBucket !== b.noveltyBucket) {
-      return a.noveltyBucket === "familiar" ? -1 : 1;
     }
     return a.engineRank - b.engineRank;
   });
@@ -179,7 +203,7 @@ export function deterministicFallbackOrganizer(
   const selections: LLMDecisionDTO["selections"] = [];
 
   for (const option of sorted) {
-    if (selections.length >= plannerContext.objective.maxSelections) {
+    if (selections.length >= effectiveMaxSelections) {
       break;
     }
 

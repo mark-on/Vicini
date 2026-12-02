@@ -4,12 +4,15 @@ import {
   type CandidateOption,
   type EvidenceItemDTO,
   type LLMDecisionDTO,
+  type PlannerContextDTO,
   type ServerHydrationTarget,
   type ServerPlanningEnvelope,
 } from "@/contracts";
 import {
   checkBalanceGoalCoherence,
+  checkOverallBalanceGoalCoherence,
   checkOverrideTopRankCoherence,
+  getEffectiveMaxSelections,
 } from "./coherenceMatrix";
 
 export interface ValidationFailure {
@@ -52,16 +55,30 @@ function checkLiveTargetConstraints(
 ): ValidationFailure | null {
   switch (target.targetType) {
     case "existing_event": {
+      if (target.event.viewerStatus !== "none") {
+        return {
+          code: "LIVE_EVENT_ALREADY_JOINED",
+          message: `Event ${target.eventId} is already joined or organized by the user.`,
+        };
+      }
       if (target.event.spotsRemaining < 1) {
         return {
           code: "LIVE_EVENT_FULL",
           message: `Event ${target.eventId} has no remaining spots.`,
         };
       }
-      if (Date.parse(target.event.startsAt) <= nowMs) {
+      const startMs = Date.parse(target.event.startsAt);
+      const endMs = Date.parse(target.event.endsAt);
+      if (!Number.isFinite(startMs) || startMs <= nowMs) {
         return {
           code: "LIVE_EVENT_ALREADY_STARTED",
           message: `Event ${target.eventId} has already started.`,
+        };
+      }
+      if (!Number.isFinite(endMs) || endMs <= startMs) {
+        return {
+          code: "LIVE_EVENT_INVALID_WINDOW",
+          message: `Event ${target.eventId} ends before or at startsAt.`,
         };
       }
       if (!getPublicVenueById(target.event.venueId)) {
@@ -84,13 +101,13 @@ function checkLiveTargetConstraints(
       }
       const startMs = Date.parse(draft.startsAt);
       const endMs = Date.parse(draft.endsAt);
-      if (startMs <= nowMs) {
+      if (!Number.isFinite(startMs) || startMs <= nowMs) {
         return {
           code: "LIVE_DRAFT_IN_PAST",
           message: `Draft ${target.draftId} starts in the past.`,
         };
       }
-      if (endMs <= startMs) {
+      if (!Number.isFinite(endMs) || endMs <= startMs) {
         return {
           code: "LIVE_DRAFT_INVALID_WINDOW",
           message: `Draft ${target.draftId} ends before or at startsAt.`,
@@ -105,6 +122,40 @@ function checkLiveTargetConstraints(
       return null;
     }
   }
+}
+
+/**
+ * Returns a PlannerContextDTO pruned to only options whose server-side
+ * hydration target is present, compatible, and passes live target constraints.
+ * Used before deterministic fallback so stale rank-#1 options do not mask valid alternatives.
+ */
+export function pruneInvalidOptionsForFallback(
+  envelope: ServerPlanningEnvelope,
+  nowIso: string = envelope.createdAt,
+): PlannerContextDTO {
+  const nowMs = Date.parse(nowIso);
+  if (!Number.isFinite(nowMs)) {
+    return {
+      ...envelope.plannerContext,
+      feasibleOptions: [],
+    };
+  }
+
+  const validOptions = envelope.plannerContext.feasibleOptions.filter(
+    (option) => {
+      const target = envelope.pseudonymMap[option.optionToken];
+      if (!target) return false;
+      if (!isTargetTypeCompatible(option.optionType, target.targetType)) {
+        return false;
+      }
+      return checkLiveTargetConstraints(target, nowMs) === null;
+    },
+  );
+
+  return {
+    ...envelope.plannerContext,
+    feasibleOptions: validOptions,
+  };
 }
 
 /**
@@ -131,10 +182,11 @@ export function validateDecision(
   const failures: ValidationFailure[] = [];
   const { plannerContext, pseudonymMap } = envelope;
 
-  if (decision.selections.length > plannerContext.objective.maxSelections) {
+  const effectiveMaxSelections = getEffectiveMaxSelections(plannerContext);
+  if (decision.selections.length > effectiveMaxSelections) {
     failures.push({
       code: "EXCEEDS_MAX_SELECTIONS",
-      message: `Selected ${decision.selections.length} options, max allowed is ${plannerContext.objective.maxSelections}.`,
+      message: `Selected ${decision.selections.length} options, max allowed is ${effectiveMaxSelections}.`,
     });
   }
 
@@ -143,6 +195,17 @@ export function validateDecision(
   );
 
   const nowMs = Date.parse(nowIso);
+  if (!Number.isFinite(nowMs)) {
+    return {
+      valid: false,
+      failures: [
+        {
+          code: "INVALID_VALIDATION_TIMESTAMP",
+          message: `Validation timestamp '${nowIso}' is invalid.`,
+        },
+      ],
+    };
+  }
   const resolvedSelections: Array<{
     option: CandidateOption;
     target: ServerHydrationTarget;
@@ -234,6 +297,22 @@ export function validateDecision(
       citedItems,
       selection,
     });
+  }
+
+  if (failures.length === 0 && resolvedSelections.length > 0) {
+    const overallCheck = checkOverallBalanceGoalCoherence(
+      decision,
+      resolvedSelections,
+      plannerContext,
+    );
+    if (!overallCheck.valid) {
+      failures.push({
+        code: overallCheck.code ?? "OVERALL_BALANCE_GOAL_CONTRADICTION",
+        message:
+          overallCheck.message ??
+          "overallBalanceGoal failed coherence with validated selections.",
+      });
+    }
   }
 
   if (failures.length > 0) {

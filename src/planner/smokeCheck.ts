@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   OrganizationPlanDTOSchema,
   PersistableProposalRecordSchema,
@@ -89,6 +90,39 @@ function buildSyntheticDiscoverPeopleEnvelope(): ServerPlanningEnvelope {
             },
           ],
         },
+        {
+          optionToken: "opt_2",
+          optionType: "discoverable_person",
+          noveltyBucket: "stretch",
+          engineScore: 0.77,
+          engineRank: 2,
+          zoneProximity: "same_zone",
+          optionSignals: {
+            sharedInterestTags: ["passeggiate"],
+            affineInterestTags: ["laboratorio_creativo"],
+            overlappingSlotCount: 2,
+            mutualConnectionsCount: 2,
+            sharedPastEventsCount: 1,
+            ageRangeCode: "80+",
+          },
+          evidence: [
+            {
+              evidenceId: "ev_04",
+              factCode: "DAILY_QUESTION_ALIGNMENT",
+              factDetail: { interestTag: "laboratorio_creativo", daysAgo: 0 },
+            },
+            {
+              evidenceId: "ev_05",
+              factCode: "SAME_OR_ADJACENT_NEIGHBORHOOD",
+              factDetail: { zoneProximity: "same_zone" },
+            },
+            {
+              evidenceId: "ev_06",
+              factCode: "MUTUAL_CONNECTION_BRIDGE",
+              factDetail: { mutualConnectionsCount: 2 },
+            },
+          ],
+        },
       ],
     },
     pseudonymMap: {
@@ -104,6 +138,20 @@ function buildSyntheticDiscoverPeopleEnvelope(): ServerPlanningEnvelope {
           sharedInterests: ["lettura"],
           mutualConnectionsCount: 1,
           sharedPastEventsCount: 2,
+        },
+      },
+      opt_2: {
+        targetType: "discoverable_person",
+        targetUserId: "usr_lucia",
+        person: {
+          userId: "usr_lucia",
+          displayName: "Lucia Moretti",
+          ageRange: "80+",
+          neighborhood: "porta_venezia",
+          bioIt: "Amo le passeggiate calme e i laboratori creativi di quartiere.",
+          sharedInterests: ["passeggiate"],
+          mutualConnectionsCount: 2,
+          sharedPastEventsCount: 1,
         },
       },
     },
@@ -178,10 +226,66 @@ function buildSyntheticMaintainRelationshipsEnvelope(): ServerPlanningEnvelope {
             },
           ],
         },
+        {
+          optionToken: "opt_2",
+          optionType: "neighbor_activity_bundle",
+          categoryTag: "passeggiate",
+          noveltyBucket: "familiar",
+          engineScore: 0.84,
+          engineRank: 2,
+          timeWindowCode: "weekend_morning",
+          zoneProximity: "same_zone",
+          optionSignals: {
+            invitedCount: 2,
+            totalGroupSize: 3,
+            confirmedSlotCompatibleCount: 3,
+            unknownAvailabilityCount: 0,
+            consentedInterestCount: 2,
+            sharedInterestTags: ["passeggiate"],
+            accessibilityTags: [
+              "senza_barriere",
+              "ritmo_calmo",
+              "piccolo_gruppo",
+            ],
+            createsNewEvent: true,
+            hasQuietConnectionIncluded: false,
+          },
+          evidence: [
+            {
+              evidenceId: "ev_10",
+              factCode: "GROUP_SLOT_COMPATIBILITY",
+              factDetail: {
+                confirmedCompatibleCount: 3,
+                unknownAvailabilityCount: 0,
+                totalGroupSize: 3,
+                timeWindowCode: "weekend_morning",
+              },
+            },
+            {
+              evidenceId: "ev_11",
+              factCode: "ACCESSIBILITY_FIT",
+              factDetail: { accessibilityTag: "senza_barriere" },
+            },
+            {
+              evidenceId: "ev_12",
+              factCode: "RELATIONSHIP_MAINTENANCE_DUE",
+              factDetail: { daysBucket: "over_45_days" },
+            },
+          ],
+        },
       ],
     },
     pseudonymMap: {
       opt_1: SYNTHETIC_NEIGHBOR_HYDRATION_TARGET,
+      opt_2:
+        SYNTHETIC_NEIGHBOR_HYDRATION_TARGET.targetType ===
+        "neighbor_activity_draft"
+          ? {
+              ...SYNTHETIC_NEIGHBOR_HYDRATION_TARGET,
+              draftId: "draft_neighbor_02",
+              timeWindowCode: "weekend_morning",
+            }
+          : SYNTHETIC_NEIGHBOR_HYDRATION_TARGET,
     },
   };
 }
@@ -230,6 +334,19 @@ async function main(): Promise<void> {
   // Always verify fallback resilience first (zero external call)
   await verifyFallbackOnApiFailure();
 
+  const hasExplicitProvider = Object.prototype.hasOwnProperty.call(
+    process.env,
+    "VICINI_LLM_PROVIDER",
+  );
+  const configuredProvider = process.env.VICINI_LLM_PROVIDER?.trim().toLowerCase();
+  if (hasExplicitProvider && configuredProvider !== "gemini") {
+    console.log(
+      `[SKIP] VICINI_LLM_PROVIDER is '${configuredProvider || ""}' (Gemini live smoke check disabled).`,
+    );
+    process.exitCode = 2;
+    return;
+  }
+
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     console.log(
@@ -268,7 +385,9 @@ async function main(): Promise<void> {
     `       Available Flash models: ${flashModels.map((m) => m.id).join(", ") || "(none)"}`,
   );
 
-  const configuredModel = normalizeGeminiModelId(process.env.LLM_MODEL);
+  const configuredModel =
+    normalizeGeminiModelId(process.env.VICINI_LLM_MODEL) ??
+    normalizeGeminiModelId(process.env.LLM_MODEL);
   let activeModelId = configuredModel;
 
   if (activeModelId) {
@@ -377,10 +496,18 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error) => {
-  console.error(
-    "[FAIL] Unexpected smoke check error:",
-    error instanceof Error ? error.message : "unknown error",
-  );
-  process.exitCode = 1;
-});
+const isEntrypoint =
+  Boolean(process.argv[1]) &&
+  pathToFileURL(resolve(process.argv[1]!)).href === import.meta.url;
+
+if (isEntrypoint) {
+  main().catch((error) => {
+    console.error(
+      "[FAIL] Unexpected smoke check error:",
+      error instanceof Error ? error.message : "unknown error",
+    );
+    process.exitCode = 1;
+  });
+}
+
+export { main as runPlannerSmokeCheck };
