@@ -73,7 +73,7 @@ export function renderOverallStrategyIt(
     case "MAINTAIN_RELATIONSHIPS":
       return "Abbiamo selezionato proposte semplici per coltivare con calma i rapporti con le persone che conosci già. Nulla viene inviato senza la tua conferma.";
     case "EXPAND_SOCIAL_CIRCLE":
-      return "Abbiamo scelto proposte accoglienti per fare nuove conoscenze nel quartiere a partire dai tuoi interessi, senza alcuna pressione.";
+      return "Abbiamo scelto attività ed eventi accoglienti nel quartiere per incontrare nuove persone in modo naturale, partendo dai tuoi interessi e senza alcuna pressione.";
     case "GENTLE_NOVELTY":
       return adaptedFromTodaysDailyQuestion
         ? "Abbiamo unito una piccola novità in linea con la tua risposta di oggi ad attività vicine ai tuoi interessi abituali."
@@ -93,10 +93,8 @@ export function renderEmptyStrategyIt(reasonCode: EmptyReasonCode): string {
   switch (reasonCode) {
     case "NO_UPCOMING_EVENTS":
       return "Al momento non ci sono eventi compatibili con questi filtri. Puoi allargare il quartiere oppure creare un nuovo incontro nella sezione Eventi.";
-    case "NO_DISCOVERABLE_PEOPLE":
-      return "Al momento non ci sono nuove persone disponibili da scoprire con questi criteri. Puoi riprovare più tardi o partecipare a un evento pubblico del quartiere.";
     case "NO_CONSENTED_NEIGHBORS":
-      return "Per preparare un incontro di gruppo servono persone già collegate con te. Puoi prima inviare una richiesta di collegamento o scegliere un evento pubblico.";
+      return "Per preparare un incontro di gruppo servono persone già collegate con te. Puoi partecipare a un evento pubblico del quartiere o gestire i tuoi contatti nella sezione Connessioni.";
     case "NO_COMPATIBLE_TIME_SLOTS":
       return "Non abbiamo trovato una fascia oraria compatibile con i vincoli scelti. Puoi rendere flessibile il giorno preferito e riprovare.";
     case "CONSTRAINTS_TOO_NARROW":

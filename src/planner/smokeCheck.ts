@@ -4,6 +4,8 @@ import { pathToFileURL } from "node:url";
 import {
   OrganizationPlanDTOSchema,
   PersistableProposalRecordSchema,
+  SYNTHETIC_EVENT_SUMMARY_CERAMICS,
+  SYNTHETIC_EVENT_SUMMARY_WALK,
   SYNTHETIC_NEIGHBOR_HYDRATION_TARGET,
   SYNTHETIC_PLANNER_CONTEXT,
   SYNTHETIC_SERVER_PLANNING_ENVELOPE,
@@ -39,82 +41,93 @@ function loadDotEnvLocal(envPath = resolve(process.cwd(), ".env.local")): void {
   }
 }
 
-function buildSyntheticDiscoverPeopleEnvelope(): ServerPlanningEnvelope {
+function buildSyntheticExpandSocialCircleEnvelope(): ServerPlanningEnvelope {
   return {
-    envelopeId: "ctx_smoke_people_01",
+    envelopeId: "ctx_smoke_expand_events_01",
     sessionUserId: "usr_maria",
     createdAt: "2026-12-02T10:00:00Z",
     expiresAt: "2026-12-02T10:15:00Z",
-    stateFingerprint: "fp_smoke_people_01",
+    stateFingerprint: "fp_smoke_expand_events_01",
     plannerContext: {
-      contextId: "ctx_smoke_people_01",
+      contextId: "ctx_smoke_expand_events_01",
       objective: {
-        objectiveType: "discover_people",
+        objectiveType: "meet_new_people_via_activity",
+        socialGoal: "meet_new_people_via_events",
         preferredDayGroup: "any",
         strictTimeConstraint: false,
-        maxSelections: 1,
+        maxSelections: 2,
       },
       principles: SYNTHETIC_PLANNER_CONTEXT.principles,
       userProfileSummary: SYNTHETIC_PLANNER_CONTEXT.userProfileSummary,
       feasibleOptions: [
         {
           optionToken: "opt_1",
-          optionType: "discoverable_person",
-          noveltyBucket: "stretch",
-          engineScore: 0.82,
+          optionType: "existing_event",
+          categoryTag: "passeggiate",
+          noveltyBucket: "familiar",
+          engineScore: 0.86,
           engineRank: 1,
-          zoneProximity: "adjacent_zone",
+          timeWindowCode: "weekday_morning",
+          zoneProximity: "same_zone",
           optionSignals: {
-            sharedInterestTags: ["lettura"],
-            affineInterestTags: ["laboratorio_creativo"],
-            overlappingSlotCount: 1,
-            mutualConnectionsCount: 1,
-            sharedPastEventsCount: 2,
-            ageRangeCode: "70-79",
+            spotsRemaining: 4,
+            maxParticipants: 8,
+            totalJoinedCount: 4,
+            newPeopleCount: 1,
+            familiarConnectionsCount: 2,
+            accessibilityTags: ["senza_barriere", "ritmo_calmo"],
+            hasDailyQuestionMatch: false,
           },
           evidence: [
             {
               evidenceId: "ev_01",
               factCode: "EXPLICIT_INTEREST_MATCH",
-              factDetail: { interestTag: "lettura" },
+              factDetail: { interestTag: "passeggiate" },
             },
             {
               evidenceId: "ev_02",
-              factCode: "MUTUAL_CONNECTION_BRIDGE",
-              factDetail: { mutualConnectionsCount: 1 },
+              factCode: "FAMILIAR_FACE_PRESENT",
+              factDetail: { familiarConnectionsCount: 2 },
             },
             {
               evidenceId: "ev_03",
-              factCode: "CO_ATTENDANCE_HISTORY",
-              factDetail: { sharedPastEventsCount: 2 },
+              factCode: "NEW_PEOPLE_OPPORTUNITY",
+              factDetail: { newPeopleCount: 1 },
             },
           ],
         },
         {
           optionToken: "opt_2",
-          optionType: "discoverable_person",
+          optionType: "existing_event",
+          categoryTag: "laboratorio_creativo",
           noveltyBucket: "stretch",
-          engineScore: 0.77,
+          engineScore: 0.81,
           engineRank: 2,
-          zoneProximity: "same_zone",
+          timeWindowCode: "weekday_afternoon",
+          zoneProximity: "adjacent_zone",
           optionSignals: {
-            sharedInterestTags: ["passeggiate"],
-            affineInterestTags: ["laboratorio_creativo"],
-            overlappingSlotCount: 2,
-            mutualConnectionsCount: 2,
-            sharedPastEventsCount: 1,
-            ageRangeCode: "80+",
+            spotsRemaining: 3,
+            maxParticipants: 8,
+            totalJoinedCount: 5,
+            newPeopleCount: 4,
+            familiarConnectionsCount: 0,
+            accessibilityTags: [
+              "senza_barriere",
+              "posti_a_sedere",
+              "piccolo_gruppo",
+            ],
+            hasDailyQuestionMatch: false,
           },
           evidence: [
             {
               evidenceId: "ev_04",
-              factCode: "DAILY_QUESTION_ALIGNMENT",
-              factDetail: { interestTag: "laboratorio_creativo", daysAgo: 0 },
+              factCode: "NEW_PEOPLE_OPPORTUNITY",
+              factDetail: { newPeopleCount: 4 },
             },
             {
               evidenceId: "ev_05",
-              factCode: "SAME_OR_ADJACENT_NEIGHBORHOOD",
-              factDetail: { zoneProximity: "same_zone" },
+              factCode: "LOW_PRESSURE_SMALL_GROUP",
+              factDetail: { maxParticipants: 8 },
             },
             {
               evidenceId: "ev_06",
@@ -127,32 +140,14 @@ function buildSyntheticDiscoverPeopleEnvelope(): ServerPlanningEnvelope {
     },
     pseudonymMap: {
       opt_1: {
-        targetType: "discoverable_person",
-        targetUserId: "usr_carlo",
-        person: {
-          userId: "usr_carlo",
-          displayName: "Carlo Ferri",
-          ageRange: "70-79",
-          neighborhood: "brera",
-          bioIt: "Appassionato di lettura, fotografia e laboratori tranquilli.",
-          sharedInterests: ["lettura"],
-          mutualConnectionsCount: 1,
-          sharedPastEventsCount: 2,
-        },
+        targetType: "existing_event",
+        eventId: SYNTHETIC_EVENT_SUMMARY_WALK.id,
+        event: SYNTHETIC_EVENT_SUMMARY_WALK,
       },
       opt_2: {
-        targetType: "discoverable_person",
-        targetUserId: "usr_lucia",
-        person: {
-          userId: "usr_lucia",
-          displayName: "Lucia Moretti",
-          ageRange: "80+",
-          neighborhood: "porta_venezia",
-          bioIt: "Amo le passeggiate calme e i laboratori creativi di quartiere.",
-          sharedInterests: ["passeggiate"],
-          mutualConnectionsCount: 2,
-          sharedPastEventsCount: 1,
-        },
+        targetType: "existing_event",
+        eventId: SYNTHETIC_EVENT_SUMMARY_CERAMICS.id,
+        event: SYNTHETIC_EVENT_SUMMARY_CERAMICS,
       },
     },
   };
@@ -437,15 +432,15 @@ async function main(): Promise<void> {
 
   const scenarios: Array<{ label: string; envelope: ServerPlanningEnvelope }> = [
     {
-      label: "Strategy 3 — Hobby exploration & Daily Question priority",
+      label: "Strategy 3 — Explore compatible new hobbies via activities (Daily Question)",
       envelope: SYNTHETIC_SERVER_PLANNING_ENVELOPE,
     },
     {
-      label: "Strategy 2 — Discover new people through shared interests",
-      envelope: buildSyntheticDiscoverPeopleEnvelope(),
+      label: "Strategy 2 — Expand social circles through compatible events",
+      envelope: buildSyntheticExpandSocialCircleEnvelope(),
     },
     {
-      label: "Strategy 1 — Maintain existing relationships (neighbor draft)",
+      label: "Strategy 1 — Maintain existing relationships through shared activities",
       envelope: buildSyntheticMaintainRelationshipsEnvelope(),
     },
   ];
@@ -462,6 +457,19 @@ async function main(): Promise<void> {
     OrganizationPlanDTOSchema.parse(result.plan);
     for (const rec of result.persistableRecords) {
       PersistableProposalRecordSchema.parse(rec);
+    }
+
+    const allEventCentered = result.plan.proposals.every(
+      (p) =>
+        p.proposalType === "existing_event" ||
+        p.proposalType === "neighbor_activity_draft",
+    );
+    if (!allEventCentered) {
+      allPassed = false;
+      console.error(
+        `[FAIL] ${scenario.label} emitted a non-event proposal!`,
+      );
+      continue;
     }
 
     if (result.plan.decisionSource !== "llm_organizer") {

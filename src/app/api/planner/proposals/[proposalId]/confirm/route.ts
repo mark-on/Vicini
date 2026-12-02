@@ -1,6 +1,8 @@
+import { ZodError } from "zod";
 import {
   ConfirmProposalBodySchema,
   ConfirmProposalRequestSchema,
+  ConfirmProposalResponseSchema,
 } from "@/contracts/planner";
 import { ApiError, checkOrigin, handle, parse, success } from "@/services/http";
 import { plannerProposalService } from "@/services/planner-proposals";
@@ -40,10 +42,36 @@ export function POST(
         ? { stateFingerprint: body.stateFingerprint }
         : {}),
     });
-    const outcome = await plannerProposalService.confirmProposal(
-      actor.userId,
-      confirmRequest,
-    );
-    return success(outcome);
+
+    let rawOutcome: unknown;
+    try {
+      rawOutcome = await plannerProposalService.confirmProposal(
+        actor.userId,
+        confirmRequest,
+      );
+    } catch (error) {
+      // Defensively reject previously persisted legacy person-targeted proposals
+      // (`discoverable_person` / `request_connection`) whose snapshot fails strict
+      // event-centered schema parsing inside the proposal store.
+      if (error instanceof ZodError) {
+        throw new ApiError(
+          "PROPOSAL_STALE",
+          "Questa proposta non è più supportata o aggiornata. Richiedi nuove proposte di attività.",
+        );
+      }
+      throw error;
+    }
+
+    // Defensively verify that even an idempotent replay conforms strictly to
+    // event-centered confirmation actions (`join_event` | `create_and_invite_event`).
+    const validatedOutcome = ConfirmProposalResponseSchema.safeParse(rawOutcome);
+    if (!validatedOutcome.success) {
+      throw new ApiError(
+        "PROPOSAL_STALE",
+        "Questa proposta non è più supportata. Richiedi nuove proposte di attività.",
+      );
+    }
+
+    return success(validatedOutcome.data);
   });
 }
