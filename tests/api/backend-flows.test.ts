@@ -2,12 +2,12 @@ import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { SYNTHETIC_EVENT_SUMMARY_WALK, SYNTHETIC_SESSION_RESPONSE, type PersistableProposalRecord } from "@/contracts";
 import { getDb } from "@/db/client";
 import * as schema from "@/db/schema";
-import { events, participations, profiles, proposals, users } from "@/db/schema";
+import { events, participations, profiles, proposals, questions, users } from "@/db/schema";
 import { seedDemo } from "@/db/seed";
 import { readProfile } from "@/domain/profile";
 import { recordAnswer, todayQuestion } from "@/services/daily-question";
@@ -29,6 +29,7 @@ beforeAll(async () => {
   opened = true;
   db.$client.exec(statements.join("\n"));
   seedDemo(db, new Date().toISOString().slice(0, 10));
+  db.update(questions).set({ isActive: false }).where(ne(questions.id, "dq_10")).run();
 });
 
 afterAll(() => {
