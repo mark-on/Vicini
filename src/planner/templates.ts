@@ -34,19 +34,19 @@ export function renderEvidenceReasonIt(item: EvidenceItemDTO): string {
     case "LOW_PRESSURE_SMALL_GROUP":
       return `Piccolo gruppo accogliente (massimo ${item.factDetail.maxParticipants} persone)`;
     case "NEW_PEOPLE_OPPORTUNITY":
-      return "Opportunità di incontrare nuove persone del quartiere";
+      return "Opportunità di incontrare nuove persone iscritte dal quartiere (presenza non garantita)";
     case "FAMILIAR_FACE_PRESENT":
       return item.factDetail.familiarConnectionsCount === 1
-        ? "Partecipa anche una persona che già conosci"
-        : `Partecipano anche ${item.factDetail.familiarConnectionsCount} persone che già conosci`;
+        ? "Tra gli iscritti risulta una persona che già conosci (presenza non garantita)"
+        : `Tra gli iscritti risultano ${item.factDetail.familiarConnectionsCount} persone che già conosci (presenza non garantita)`;
     case "MUTUAL_CONNECTION_BRIDGE":
       return item.factDetail.mutualConnectionsCount === 1
         ? "1 conoscenza in comune nel quartiere"
         : `${item.factDetail.mutualConnectionsCount} conoscenze in comune nel quartiere`;
     case "CO_ATTENDANCE_HISTORY":
       return item.factDetail.sharedPastEventsCount === 1
-        ? "Avete partecipato in passato a un evento simile"
-        : `Avete partecipato in passato a ${item.factDetail.sharedPastEventsCount} eventi simili`;
+        ? "Risulta 1 precedente evento in comune (iscrizione o presenza)"
+        : `Risultano ${item.factDetail.sharedPastEventsCount} precedenti eventi in comune (iscrizione o presenza)`;
     case "GROUP_SLOT_COMPATIBILITY": {
       const {
         confirmedCompatibleCount,
@@ -71,9 +71,9 @@ export function renderOverallStrategyIt(
 ): string {
   switch (goal) {
     case "MAINTAIN_RELATIONSHIPS":
-      return "Abbiamo selezionato proposte semplici per coltivare con calma i rapporti con le persone che conosci già. Nulla viene inviato senza la tua conferma.";
+      return "Abbiamo selezionato attività condivise semplici per coltivare con calma i rapporti con le persone che conosci già. Gli inviti sono facoltativi e nulla viene inviato senza la tua conferma.";
     case "EXPAND_SOCIAL_CIRCLE":
-      return "Abbiamo scelto attività ed eventi accoglienti nel quartiere per incontrare nuove persone in modo naturale, partendo dai tuoi interessi e senza alcuna pressione.";
+      return "Abbiamo scelto attività ed eventi accoglienti nel quartiere per incontrare nuove persone in modo naturale, partendo dai tuoi interessi e senza alcuna pressione né garanzie sui singoli partecipanti.";
     case "GENTLE_NOVELTY":
       return adaptedFromTodaysDailyQuestion
         ? "Abbiamo unito una piccola novità in linea con la tua risposta di oggi ad attività vicine ai tuoi interessi abituali."

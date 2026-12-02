@@ -20,8 +20,10 @@ import {
   GeminiOrganizerClient,
   listAvailableGeminiModels,
   organizeFromEnvelope,
+  pruneInvalidOptionsForFallback,
   readGeminiConfigFromEnv,
   renderEvidenceReasonIt,
+  renderOverallStrategyIt,
   selectRecommendedFlashModel,
   validateDecision,
   type LLMDecisionClient,
@@ -571,7 +573,7 @@ describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
       eventId: SYNTHETIC_EVENT_SUMMARY_CERAMICS.id,
     });
 
-    // Deterministic fallback also prioritizes event with NEW_PEOPLE_OPPORTUNITY for social expansion
+    // Deterministic fallback also prioritizes event with NEW_PEOPLE_OPPORTUNITY for canonical social expansion
     const expandFallback = await organizeFromEnvelope(
       makeSocialExpansionEventsEnvelope("discover_activities"),
       {
@@ -589,6 +591,31 @@ describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
     expect(expandFallback.plan.proposals[0]?.balanceGoal).toBe(
       "EXPAND_SOCIAL_CIRCLE",
     );
+
+    // Strategy 3 with socialGoal: "explore_hobbies" prioritizes hobby exploration gently when not familiar-only
+    const hobbyExploreEnvelope: ServerPlanningEnvelope = {
+      ...SYNTHETIC_SERVER_PLANNING_ENVELOPE,
+      plannerContext: {
+        ...SYNTHETIC_PLANNER_CONTEXT,
+        objective: {
+          ...SYNTHETIC_PLANNER_CONTEXT.objective,
+          objectiveType: "discover_activities",
+          socialGoal: "explore_hobbies",
+          maxSelections: 2,
+        },
+      },
+    };
+    const hobbyFallback = await organizeFromEnvelope(hobbyExploreEnvelope, {
+      llmClient: {
+        decide: async () => ({
+          ok: false,
+          reasonCode: "PROVIDER_UNCONFIGURED",
+          detail: "offline",
+        }),
+      },
+    });
+    expect(hobbyFallback.plan.decisionSource).toBe("deterministic_fallback");
+    expect(hobbyFallback.plan.proposals[0]?.balanceGoal).toBe("GENTLE_NOVELTY");
 
     // Strategy 1: Maintain existing relationships with neighbor group draft
     const neighborEnvelope = makeNeighborGroupEnvelope();
@@ -704,6 +731,10 @@ describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
         ),
       ).toBe(true);
     }
+
+    // 3b. pruneInvalidOptionsForFallback drops any legacy person-targeted option/target defensively
+    const prunedPerson = pruneInvalidOptionsForFallback(untypedPersonEnvelope);
+    expect(prunedPerson.feasibleOptions).toHaveLength(0);
 
     // 4. Prompt-injection style LLM outputs (free prose, fabricated actions, person recommendations) are rejected & fall back safely
     const injectedOutputs: unknown[] = [
@@ -1098,6 +1129,24 @@ describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
       expect(text.length).toBeGreaterThan(10);
       expect(text).not.toContain("_");
     }
+
+    // Distinguishes enrollment from confirmed attendance and never guarantees attendance by particular people
+    const familiarReason = renderEvidenceReasonIt(
+      samples.find((s) => s.factCode === "FAMILIAR_FACE_PRESENT")!,
+    );
+    expect(familiarReason).toContain("Tra gli iscritti risulta");
+    expect(familiarReason).toContain("presenza non garantita");
+    expect(
+      renderEvidenceReasonIt(
+        samples.find((s) => s.factCode === "NEW_PEOPLE_OPPORTUNITY")!,
+      ),
+    ).toContain("presenza non garantita");
+    expect(
+      renderOverallStrategyIt("EXPAND_SOCIAL_CIRCLE", false),
+    ).toContain("attività ed eventi");
+    expect(
+      renderOverallStrategyIt("MAINTAIN_RELATIONSHIPS", false),
+    ).toContain("facoltativi");
   });
 
   it("persists HTTP 429 cooldown across consecutive default-client organizeFromEnvelope calls", async () => {
@@ -1306,6 +1355,43 @@ describe("Bounded LLM Social Organizer Prototype (T1.1)", () => {
     expect(fallbackRes.plan.proposals.length).toBeLessThanOrEqual(2);
     expect(
       fallbackRes.plan.proposals.every((p) => p.noveltyBucket === "familiar"),
+    ).toBe(true);
+
+    // Even when socialExpansion is true with moderate pace and maxSelections=2, fallback skips stretch rank#2 when familiar exists
+    const familiarSocialEnvelope: ServerPlanningEnvelope = {
+      ...makeSocialExpansionEventsEnvelope("discover_activities"),
+      plannerContext: {
+        ...makeSocialExpansionEventsEnvelope("discover_activities").plannerContext,
+        objective: {
+          objectiveType: "discover_activities",
+          socialGoal: "meet_new_people_via_events",
+          noveltyOverride: "familiar",
+          preferredDayGroup: "any",
+          strictTimeConstraint: false,
+          maxSelections: 2,
+        },
+      },
+    };
+    const familiarSocialFallback = await organizeFromEnvelope(
+      familiarSocialEnvelope,
+      {
+        llmClient: {
+          decide: async () => ({
+            ok: false,
+            reasonCode: "PROVIDER_UNCONFIGURED",
+            detail: "offline",
+          }),
+        },
+      },
+    );
+    expect(familiarSocialFallback.plan.status).toBe("proposals_ready");
+    expect(familiarSocialFallback.plan.decisionSource).toBe(
+      "deterministic_fallback",
+    );
+    expect(
+      familiarSocialFallback.plan.proposals.every(
+        (p) => p.noveltyBucket === "familiar",
+      ),
     ).toBe(true);
   });
 

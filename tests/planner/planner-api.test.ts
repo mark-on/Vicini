@@ -304,7 +304,13 @@ describe("Planner HTTP Routes End-to-End Integration (T2.2)", () => {
     expect(outcome2).toEqual({ ...outcome1, idempotentReplay: true });
   });
 
-  it("enforces domain restriction: rejects retired discover_people, unsupported objectives, and raw prompt injection fields with 400 VALIDATION_ERROR", async () => {
+  it("enforces domain restriction: rejects retired discover_people, unsupported objectives, and raw prompt injection fields with 400 VALIDATION_ERROR and zero LLM calls", async () => {
+    vi.stubEnv("VICINI_LLM_PROVIDER", "gemini");
+    vi.stubEnv("VICINI_LLM_MODEL", "gemini-3.5-flash-lite");
+    vi.stubEnv("GEMINI_API_KEY", "test-route-gemini-key");
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
     asUser("usr_maria");
 
     const rejectedPayloads: Array<{ label: string; body: unknown }> = [
@@ -337,6 +343,13 @@ describe("Planner HTTP Routes End-to-End Integration (T2.2)", () => {
         },
       },
       {
+        label: "unexpected top-level voice transcript field",
+        body: {
+          objective: { objectiveType: "discover_activities", maxSelections: 2 },
+          transcript: "Che tempo fa domani a Milano?",
+        },
+      },
+      {
         label: "unexpected nested message/instructions field",
         body: {
           objective: {
@@ -364,9 +377,10 @@ describe("Planner HTTP Routes End-to-End Integration (T2.2)", () => {
       expect(res.json.ok, testCase.label).toBe(false);
       expect(res.json.error?.code, testCase.label).toBe("VALIDATION_ERROR");
     }
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("Strategy 2 (meet_new_people_via_activity): returns event proposals (never people) and defensively rejects legacy persisted discoverable_person proposals on confirm", async () => {
+  it("Strategy 2 (canonical discover_activities + socialGoal=meet_new_people_via_events AND meet_new_people_via_activity): returns event proposals only and defensively rejects legacy persisted discoverable_person proposals", async () => {
     const db = getDb();
     // Ensure a seeded event has >= 3 visible participants (with new non-connected people) so NEW_PEOPLE_OPPORTUNITY is emitted
     const now = new Date().toISOString();
@@ -388,6 +402,24 @@ describe("Planner HTTP Routes End-to-End Integration (T2.2)", () => {
     }
 
     asUser("usr_maria");
+    const canonicalSocialRes = await callOrganize({
+      objective: {
+        objectiveType: "discover_activities",
+        socialGoal: "meet_new_people_via_events",
+        preferredDayGroup: "any",
+        strictTimeConstraint: false,
+        maxSelections: 2,
+      },
+    });
+    expect(canonicalSocialRes.status).toBe(200);
+    const canonicalPlan = OrganizationPlanDTOSchema.parse(canonicalSocialRes.json.data);
+    expect(canonicalPlan.status).toBe("proposals_ready");
+    expect(canonicalPlan.proposals.length).toBeGreaterThan(0);
+    expect(
+      canonicalPlan.proposals.every((p) => p.proposalType === "existing_event"),
+    ).toBe(true);
+    expect(canonicalPlan.proposals[0]?.balanceGoal).toBe("EXPAND_SOCIAL_CIRCLE");
+
     const orgRes = await callOrganize({
       objective: {
         objectiveType: "meet_new_people_via_activity",
@@ -492,11 +524,32 @@ describe("Planner HTTP Routes End-to-End Integration (T2.2)", () => {
     expect(legacyConfirmedRes.json.error?.code).toBe("PROPOSAL_STALE");
   });
 
-  it("Strategy 1 (organize_neighbors_activity): validates live consent on confirm, persists idempotently, and supports independent invitation acceptance", async () => {
+  it("Strategy 1 (maintain_relationships & organize_neighbors_activity): validates live consent on confirm, persists idempotently, and supports independent invitation acceptance", async () => {
     const db = getDb();
     const eventsBefore = db.select().from(events).all().length;
 
     asUser("usr_maria");
+    const maintainRes = await callOrganize({
+      objective: {
+        objectiveType: "maintain_relationships",
+        preferredDayGroup: "any",
+        strictTimeConstraint: false,
+        maxSelections: 2,
+      },
+    });
+    expect(maintainRes.status).toBe(200);
+    const maintainPlan = OrganizationPlanDTOSchema.parse(maintainRes.json.data);
+    expect(maintainPlan.status).toBe("proposals_ready");
+    expect(
+      maintainPlan.proposals.every(
+        (p) => p.proposalType === "neighbor_activity_draft",
+      ),
+    ).toBe(true);
+    expect(maintainPlan.proposals[0]?.balanceGoal).toBe(
+      "MAINTAIN_RELATIONSHIPS",
+    );
+    expect(db.select().from(events).all()).toHaveLength(eventsBefore);
+
     const orgRes = await callOrganize({
       objective: {
         objectiveType: "organize_neighbors_activity",
