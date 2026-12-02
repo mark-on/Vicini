@@ -1,3 +1,10 @@
+import {
+  CAREGIVER_NON_CLINICAL_DISCLAIMER_IT,
+  type CaregiverSummaryResponse,
+  type GetCaregiverGrantsResponse,
+  type UpdateCaregiverGrantsRequest,
+  type UpdateCaregiverGrantsResponse,
+} from "./caregiver";
 import type {
   DailyQuestionAnswerRequest,
   DailyQuestionAnswerResponse,
@@ -397,6 +404,17 @@ export const SYNTHETIC_ORGANIZE_REQUEST: OrganizeRequestDTO = {
   excludeIds: [],
 };
 
+export const SYNTHETIC_ORGANIZE_REQUEST_SOCIAL_EXPANSION: OrganizeRequestDTO = {
+  objective: {
+    objectiveType: "discover_activities",
+    socialGoal: "meet_new_people_via_events",
+    preferredDayGroup: "any",
+    strictTimeConstraint: false,
+    maxSelections: 2,
+  },
+  excludeIds: [],
+};
+
 /**
  * Outbound PlannerContextDTO: strictly pseudonymized, zero PII, zero GPS coords.
  */
@@ -723,20 +741,6 @@ export const SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_JOIN: ConfirmProposalResponse =
     participation: SYNTHETIC_PARTICIPATION_RESPONSE,
   };
 
-export const SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CONNECTION: ConfirmProposalResponse =
-  {
-    proposalId: "prop_person_01",
-    action: "request_connection",
-    status: "confirmed",
-    confirmedAt: "2026-12-02T10:04:00Z",
-    idempotentReplay: false,
-    connectionRequest: {
-      relationshipId: "rel_maria_carlo",
-      targetUserId: "usr_carlo",
-      status: "pending",
-    },
-  };
-
 export const SYNTHETIC_CONFIRM_PROPOSAL_RESPONSE_CREATE_INVITE: ConfirmProposalResponse =
   {
     proposalId: "prop_neighbor_01",
@@ -869,5 +873,249 @@ export const SYNTHETIC_PERSISTABLE_PROPOSAL_NEIGHBOR_DRAFT: PersistableProposalR
           reliedOnAvailabilityConsent: false,
         },
       ],
+    },
+  };
+
+export const SYNTHETIC_UPDATE_CAREGIVER_GRANTS_REQUEST: UpdateCaregiverGrantsRequest =
+  {
+    caregiverUserId: "usr_elena",
+    relationshipStatus: "active",
+    grants: {
+      senior_summary: true,
+      connections_count: true,
+      upcoming_activities: true,
+      activity_history: true,
+      interests: true,
+      synthetic_steps: true,
+      recorded_activity_index: true,
+      synthetic_location: false,
+    },
+  };
+
+export const SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE: UpdateCaregiverGrantsResponse =
+  {
+    relationshipId: "cg_rel_maria_elena",
+    seniorId: "usr_maria",
+    caregiverUserId: "usr_elena",
+    caregiverDisplayName: "Elena Rossi",
+    relationshipLabelIt: "Figlia",
+    relationshipStatus: "active",
+    grants: SYNTHETIC_UPDATE_CAREGIVER_GRANTS_REQUEST.grants,
+    grantedScopes: [
+      "senior_summary",
+      "connections_count",
+      "upcoming_activities",
+      "activity_history",
+      "interests",
+      "synthetic_steps",
+      "recorded_activity_index",
+    ],
+    updatedAt: "2026-12-02T10:30:00Z",
+    revokedAt: null,
+  };
+
+export const SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE: GetCaregiverGrantsResponse =
+  {
+    relationships: [SYNTHETIC_UPDATE_CAREGIVER_GRANTS_RESPONSE],
+  };
+
+export const SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE: CaregiverSummaryResponse = {
+  relationshipId: "cg_rel_maria_elena",
+  seniorId: "usr_maria",
+  caregiverId: "usr_elena",
+  relationshipLabelIt: "Figlia",
+  relationshipStatus: "active",
+  timezone: "Europe/Rome",
+  generatedAt: "2026-12-02T10:35:00Z",
+  nonClinicalDisclaimerIt: CAREGIVER_NON_CLINICAL_DISCLAIMER_IT,
+  grantedScopes: [
+    "senior_summary",
+    "connections_count",
+    "upcoming_activities",
+    "activity_history",
+    "interests",
+    "synthetic_steps",
+    "recorded_activity_index",
+  ],
+  sections: {
+    senior_summary: {
+      status: "available",
+      data: {
+        seniorId: "usr_maria",
+        displayName: "Maria Rossi",
+        ageRange: "70-79",
+        neighborhood: "porta_venezia",
+        timezone: "Europe/Rome",
+        socialActivityPace: "moderate",
+        noveltyPreference: "balanced",
+        requiresStepFreeAccess: false,
+        bioIt:
+          "Amo leggere, fare passeggiate tranquille ai giardini e bere un caffè in compagnia.",
+        updatedAt: "2026-12-02T08:00:00Z",
+      },
+    },
+    connections_count: {
+      status: "available",
+      data: {
+        acceptedConnectionsCount: 2,
+        computedAt: "2026-12-02T10:35:00Z",
+      },
+    },
+    upcoming_activities: {
+      status: "available",
+      data: {
+        totalCount: 1,
+        items: [
+          {
+            eventId: SYNTHETIC_EVENT_SUMMARY_WALK.id,
+            title: SYNTHETIC_EVENT_SUMMARY_WALK.title,
+            categoryTag: SYNTHETIC_EVENT_SUMMARY_WALK.categoryTag,
+            venueId: SYNTHETIC_EVENT_SUMMARY_WALK.venueId,
+            neighborhood: SYNTHETIC_EVENT_SUMMARY_WALK.neighborhood,
+            venueName: SYNTHETIC_EVENT_SUMMARY_WALK.venueName,
+            locationLabel: SYNTHETIC_EVENT_SUMMARY_WALK.locationLabel,
+            startsAt: SYNTHETIC_EVENT_SUMMARY_WALK.startsAt,
+            endsAt: SYNTHETIC_EVENT_SUMMARY_WALK.endsAt,
+            accessibilityTags: SYNTHETIC_EVENT_SUMMARY_WALK.accessibilityTags,
+            participationStatus: "joined",
+          },
+        ],
+      },
+    },
+    activity_history: {
+      status: "available",
+      data: {
+        timezone: "Europe/Rome",
+        windowDays: 28,
+        windowStartDate: "2026-11-05",
+        windowEndDate: "2026-12-02",
+        totalCount: 1,
+        items: [
+          {
+            eventId: "evt_past_reading_01",
+            title: "Gruppo di lettura in biblioteca",
+            categoryTag: "lettura",
+            venueId: "venue_pv_biblioteca",
+            neighborhood: "porta_venezia",
+            venueName: "Biblioteca Venezia",
+            locationLabel: "Biblioteca Venezia — Sala Lettura",
+            startsAt: "2026-11-26T09:30:00Z",
+            endsAt: "2026-11-26T11:00:00Z",
+            accessibilityTags: ["senza_barriere", "posti_a_sedere"],
+            participationStatus: "attended",
+          },
+        ],
+      },
+    },
+    interests: {
+      status: "available",
+      data: {
+        explicitInterests: ["lettura", "passeggiate", "caffe_chiacchiere"],
+        noveltyPreference: "balanced",
+        socialActivityPace: "moderate",
+        updatedAt: "2026-12-02T08:00:00Z",
+      },
+    },
+    synthetic_steps: {
+      status: "available",
+      data: {
+        timezone: "Europe/Rome",
+        referenceDate: "2026-12-02",
+        todaySteps: 4582,
+        trailing7DayAverageSteps: 4320,
+        dailySeries: [
+          { date: "2026-11-30", steps: 4120 },
+          { date: "2026-12-01", steps: 4258 },
+          { date: "2026-12-02", steps: 4582 },
+        ],
+        recordedAt: "2026-12-02T10:30:00Z",
+        sourceMeta: {
+          isSynthetic: true,
+          source: "synthetic_demo_fixture",
+          labelIt: "Dato sintetico dimostrativo (non da dispositivo reale)",
+          disclaimerIt:
+            "I passi mostrati sono dati sintetici di dimostrazione e non provengono da un dispositivo indossabile reale.",
+        },
+      },
+    },
+    recorded_activity_index: {
+      status: "available",
+      data: {
+        timezone: "Europe/Rome",
+        windowDays: 28,
+        windowStartDate: "2026-11-05",
+        windowEndDate: "2026-12-02",
+        minimumRequiredDays: 3,
+        confirmedAttendedEventsCount: 4,
+        distinctAttendanceDaysCount: 4,
+        countedParticipationStatus: "attended",
+        band: "moderate_recorded_activity",
+        labelIt: "Attività registrata su Vicini nella media",
+        nonClinicalDisclaimerIt: CAREGIVER_NON_CLINICAL_DISCLAIMER_IT,
+        computedAt: "2026-12-02T10:35:00Z",
+      },
+    },
+    synthetic_location: {
+      status: "not_shared",
+      reasonIt: "La persona non ha condiviso la zona approssimativa.",
+    },
+  },
+};
+
+export const SYNTHETIC_CAREGIVER_SUMMARY_INSUFFICIENT_DATA: CaregiverSummaryResponse =
+  {
+    ...SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
+    grantedScopes: [
+      "senior_summary",
+      "recorded_activity_index",
+      "synthetic_location",
+    ],
+    sections: {
+      senior_summary:
+        SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE.sections.senior_summary,
+      connections_count: {
+        status: "not_shared",
+        reasonIt: "La persona non ha condiviso il numero di conoscenze.",
+      },
+      upcoming_activities: {
+        status: "not_shared",
+        reasonIt: "La persona non ha condiviso le attività in programma.",
+      },
+      activity_history: {
+        status: "not_shared",
+        reasonIt: "La persona non ha condiviso lo storico delle attività.",
+      },
+      interests: {
+        status: "not_shared",
+        reasonIt: "La persona non ha condiviso gli interessi.",
+      },
+      synthetic_steps: {
+        status: "not_shared",
+        reasonIt: "La persona non ha condiviso i passi dimostrativi.",
+      },
+      recorded_activity_index: {
+        status: "insufficient_data",
+        reasonIt:
+          "Dati insufficienti: servono almeno 3 giorni distinti con presenza confermata negli ultimi 28 giorni.",
+      },
+      synthetic_location: {
+        status: "available",
+        data: {
+          neighborhood: "porta_venezia",
+          approximateAreaLabelIt:
+            "Zona Porta Venezia — Giardini Indro Montanelli (dato sintetico)",
+          publicVenueId: "venue_pv_montanelli",
+          publicLatitude: 45.4742,
+          publicLongitude: 9.2008,
+          observedAt: "2026-12-02T10:20:00Z",
+          sourceMeta: {
+            isSynthetic: true,
+            source: "synthetic_demo_fixture",
+            labelIt: "Posizione approssimativa sintetica dimostrativa",
+            disclaimerIt:
+              "Dato sintetico di dimostrazione basato su un luogo pubblico del quartiere: non rappresenta tracciamento GPS reale né un indirizzo privato.",
+          },
+        },
+      },
     },
   };
