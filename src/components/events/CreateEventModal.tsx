@@ -19,22 +19,14 @@ import {
   getNeighborhoodLabel,
 } from "@/lib/format";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
-import {
-  addDaysToDateStr,
-  getRomeDateParts,
-  romeLocalToIso,
-} from "@/lib/vic-event-draft";
+import { EVENT_CREATION_DATE_MESSAGE, minimumEventDate } from "@/lib/event-date";
+import { romeLocalToIso } from "@/lib/vic-event-draft";
 
 interface CreateEventModalProps {
   open: boolean;
   connections: ConnectionSummaryDTO[];
   onClose: () => void;
   onCreated: (meta: { isDemoFallback: boolean }) => void | Promise<void>;
-}
-
-function defaultDateValue(): string {
-  const today = getRomeDateParts(new Date());
-  return addDaysToDateStr(today.dateStr, 2);
 }
 
 export function CreateEventModal({
@@ -65,7 +57,7 @@ export function CreateEventModal({
   React.useEffect(() => {
     if (!open || dateStr) return;
     const timer = window.setTimeout(() => {
-      setDateStr(defaultDateValue());
+      setDateStr(minimumEventDate());
     }, 0);
     return () => window.clearTimeout(timer);
   }, [open, dateStr]);
@@ -100,14 +92,14 @@ export function CreateEventModal({
       setError("Aggiungi una breve descrizione (almeno 10 caratteri).");
       return false;
     }
+    if (dateStr < minimumEventDate()) {
+      setError(EVENT_CREATION_DATE_MESSAGE);
+      return false;
+    }
     const startIso = romeLocalToIso(dateStr, startTime);
     const endIso = romeLocalToIso(dateStr, endTime);
     if (!startIso || !endIso || Date.parse(endIso) <= Date.parse(startIso)) {
       setError("L'orario di fine deve essere successivo all'orario di inizio.");
-      return false;
-    }
-    if (Date.parse(startIso) <= Date.now()) {
-      setError("Scegli una data e un orario futuri.");
       return false;
     }
     return true;
@@ -269,6 +261,7 @@ export function CreateEventModal({
               <input
                 id="evt-date"
                 type="date"
+                min={minimumEventDate()}
                 required
                 value={dateStr}
                 onChange={(e) => setDateStr(e.target.value)}

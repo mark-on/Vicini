@@ -11,7 +11,9 @@ import {
   type PublicVenuePreset,
 } from "@/contracts";
 
-export const ROME_TIMEZONE = "Europe/Rome";
+import { addDaysToDateStr, EVENT_CREATION_DATE_MESSAGE, getRomeDateParts, minimumEventDate, pad2, ROME_TIMEZONE } from "./event-date";
+export { addDaysToDateStr, getRomeDateParts, ROME_TIMEZONE } from "./event-date";
+export type { RomeDateParts } from "./event-date";
 
 export interface VicEventDraftState {
   title: string | null;
@@ -41,28 +43,9 @@ export interface DraftExtractionResult {
   inviteConnectionIds?: string[];
   wantsFriends?: boolean;
   rejectedPrivateVenue?: boolean;
+  rejectedDate?: boolean;
   hasAnyField: boolean;
 }
-
-export interface RomeDateParts {
-  year: number;
-  month: number; // 1-12
-  day: number; // 1-31
-  weekday: number; // 0=Sun..6=Sat
-  hour: number;
-  minute: number;
-  dateStr: string;
-}
-
-const WEEKDAY_EN_MAP: Record<string, number> = {
-  Sun: 0,
-  Mon: 1,
-  Tue: 2,
-  Wed: 3,
-  Thu: 4,
-  Fri: 5,
-  Sat: 6,
-};
 
 const ITALIAN_WEEKDAYS: { pattern: RegExp; weekday: number }[] = [
   { pattern: /\bdomenica\b/iu, weekday: 0 },
@@ -88,51 +71,6 @@ const ITALIAN_MONTHS: Record<string, number> = {
   novembre: 11,
   dicembre: 12,
 };
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-export function getRomeDateParts(now: Date = new Date()): RomeDateParts {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: ROME_TIMEZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(now);
-
-  const year = Number(parts.find((p) => p.type === "year")?.value ?? "2026");
-  const month = Number(parts.find((p) => p.type === "month")?.value ?? "1");
-  const day = Number(parts.find((p) => p.type === "day")?.value ?? "1");
-  const wdRaw = parts.find((p) => p.type === "weekday")?.value ?? "Mon";
-  const hourRaw = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
-  const hour = hourRaw === 24 ? 0 : hourRaw;
-  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
-
-  return {
-    year,
-    month,
-    day,
-    weekday: WEEKDAY_EN_MAP[wdRaw] ?? 1,
-    hour,
-    minute,
-    dateStr: `${year}-${pad2(month)}-${pad2(day)}`,
-  };
-}
-
-export function addDaysToDateStr(dateStr: string, days: number): string {
-  const [yStr, mStr, dStr] = dateStr.split("-");
-  const utc = new Date(
-    Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr) + days, 12, 0, 0),
-  );
-  return `${utc.getUTCFullYear()}-${pad2(utc.getUTCMonth() + 1)}-${pad2(
-    utc.getUTCDate(),
-  )}`;
-}
 
 /**
  * Converts a local wall-clock date/time in `Europe/Rome` into an exact UTC ISO string,
@@ -677,7 +615,9 @@ export function extractDraftUpdates(
   const lower = text.toLowerCase();
   const now = options.now ?? new Date();
 
-  const dateStr = resolveItalianDate(text, now);
+  const requestedDate = resolveItalianDate(text, now);
+  const rejectedDate = Boolean(requestedDate && requestedDate < minimumEventDate(now));
+  const dateStr = rejectedDate ? undefined : requestedDate;
   const startTime = resolveItalianTime(text);
   const durationMinutes = resolveDurationMinutes(text);
   const maxParticipants = resolveMaxParticipants(text);
@@ -743,6 +683,7 @@ export function extractDraftUpdates(
     ...(inviteConnectionIds ? { inviteConnectionIds } : {}),
     ...(wantsFriends ? { wantsFriends } : {}),
     ...(rejectedPrivateVenue ? { rejectedPrivateVenue } : {}),
+    ...(rejectedDate ? { rejectedDate } : {}),
     hasAnyField,
   };
 }
@@ -751,7 +692,7 @@ export function createDraftFromRequest(
   text: string,
   connections: ConnectionSummaryDTO[],
   now: Date = new Date(),
-): { draft: VicEventDraftState; rejectedPrivateVenue: boolean } {
+): { draft: VicEventDraftState; rejectedPrivateVenue: boolean; rejectedDate?: boolean } {
   const extracted = extractDraftUpdates(text, connections, {
     allowTitleExtraction: true,
     now,
@@ -777,6 +718,7 @@ export function createDraftFromRequest(
   return {
     draft,
     rejectedPrivateVenue: Boolean(extracted.rejectedPrivateVenue),
+    ...(extracted.rejectedDate ? { rejectedDate: true } : {}),
   };
 }
 
@@ -789,6 +731,7 @@ export function applyDraftCorrection(
   draft: VicEventDraftState;
   updated: boolean;
   rejectedPrivateVenue: boolean;
+  rejectedDate?: boolean;
 } {
   const missingBefore = getNextMissingDraftField(current);
   const extracted = extractDraftUpdates(text, connections, {
@@ -799,6 +742,10 @@ export function applyDraftCorrection(
       ),
     now,
   });
+
+  if (extracted.rejectedDate) {
+    return { draft: current, updated: false, rejectedPrivateVenue: false, rejectedDate: true };
+  }
 
   if (!extracted.hasAnyField) {
     return { draft: current, updated: false, rejectedPrivateVenue: false };
@@ -931,10 +878,10 @@ export function buildValidatedCreateEventPayload(
     };
   }
 
-  if (Date.parse(startsAt) <= now.getTime()) {
+  if (draft.dateStr < minimumEventDate(now)) {
     return {
       ok: false,
-      errorIt: "Scegli una data e un orario futuri prima di creare l'evento.",
+      errorIt: EVENT_CREATION_DATE_MESSAGE,
     };
   }
 

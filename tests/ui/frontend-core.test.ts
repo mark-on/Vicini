@@ -190,6 +190,20 @@ describe("Frontend Core — DEC-20 Vic Router, Event Drafts, Stateful Mocks, Car
     });
   });
 
+  it("rejects today and past dates in an event draft without replacing an accepted date", () => {
+    const now = new Date("2026-12-02T10:00:00.000Z");
+    const rejected = createDraftFromRequest("Organizza una partita a carte oggi alle 15", [], now);
+    expect(rejected.rejectedDate).toBe(true);
+    expect(rejected.draft.dateStr).toBeNull();
+    const tomorrow = createDraftFromRequest("Organizza una partita a carte domani alle 15", [], now);
+    expect(tomorrow.draft.dateStr).toBe("2026-12-03");
+    expect(applyDraftCorrection(tomorrow.draft, "2026-12-01", [], now)).toMatchObject({
+      draft: tomorrow.draft,
+      updated: false,
+      rejectedDate: true,
+    });
+  });
+
   it("extracts, preserves, corrects, and validates conversational event drafts in Europe/Rome", () => {
     // Fixed reference instant: Wednesday 2 Dec 2026 14:00 Europe/Rome (CET = UTC+1)
     const refNow = new Date("2026-12-02T13:00:00.000Z");
@@ -305,8 +319,8 @@ describe("Frontend Core — DEC-20 Vic Router, Event Drafts, Stateful Mocks, Car
       categoryTag: "giochi_carte",
       secondaryTags: [],
       venueId: "venue_pv_melzo",
-      startsAt: "2026-12-20T15:00:00.000Z",
-      endsAt: "2026-12-20T16:30:00.000Z",
+      startsAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+      endsAt: new Date(Date.now() + 5 * 86_400_000 + 90 * 60_000).toISOString(),
       maxParticipants: 6,
       accessibilityTags: ["senza_barriere", "posti_a_sedere"],
       inviteConnectionIds: ["usr_giuseppe"],

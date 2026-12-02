@@ -5,6 +5,7 @@ import type { SessionUserDTO } from "../contracts/session";
 import type { InterestTag } from "../contracts/taxonomy";
 import type { Db } from "../db/client";
 import { availabilities, interests, profiles, users, venues } from "../db/schema";
+import { addDaysToDateStr, minimumEventDate } from "../lib/event-date";
 import { overlapsEnrollment, timeWindow } from "./availability";
 import { allowedTime, declaredSlot, proximity } from "./constraints";
 import { interestSignals, type Evidence } from "./interest";
@@ -26,11 +27,12 @@ export function planNeighbors(db: Db, actor: SessionUserDTO, me: GetProfileRespo
       ? db.select().from(availabilities).where(eq(availabilities.userId, person.users.id)).all() : [] }));
   const places = new Map(db.select().from(venues).all().map((place) => [place.id, place]));
   const options: Option[] = [];
-  for (let day = 1; day <= 7; day++) {
+  const firstDate = minimumEventDate(now);
+  for (let day = 0; day < 7; day++) {
+    const date = addDaysToDateStr(firstDate, day);
     for (const hour of [9, 14]) {
-      const starts = new Date(now);
-      starts.setUTCHours(hour, 0, 0, 0);
-      starts.setUTCDate(starts.getUTCDate() + day);
+      const starts = new Date(`${date}T00:00:00.000Z`);
+      starts.setUTCHours(hour);
       const start = starts.toISOString();
       const end = new Date(starts.getTime() + 90 * 60000).toISOString();
       const window = timeWindow(starts, actor.timezone);

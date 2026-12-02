@@ -5,6 +5,7 @@ import { DEFAULT_CITY_MAP_CENTER, PUBLIC_NEIGHBORHOOD_MAP_CENTERS } from "../con
 import type { SessionUserDTO } from "../contracts/session";
 import { getDb, type Db } from "../db/client";
 import { events, invitations, participations, profiles, relationships, users, venues } from "../db/schema";
+import { EVENT_CREATION_DATE_MESSAGE, isEventCreationDateAllowed } from "../lib/event-date";
 import { ApiError } from "./http";
 
 function eventRows(db: Db) {
@@ -91,7 +92,9 @@ export function insertEvent(db: Db, actor: string, request: CreateEventRequest, 
   if (!venue) throw new ApiError("INVALID_VENUE", "Scegli una sede pubblica disponibile.");
   const startsAt = new Date(request.startsAt).toISOString();
   const endsAt = new Date(request.endsAt).toISOString();
-  if (startsAt <= now) throw new ApiError("EVENT_ALREADY_STARTED", "Scegli un orario futuro.");
+  if (!isEventCreationDateAllowed(new Date(startsAt), new Date(now))) {
+    throw new ApiError("EVENT_ALREADY_STARTED", EVENT_CREATION_DATE_MESSAGE);
+  }
   const invitees = [...new Set(request.inviteConnectionIds ?? [])];
   if (invitees.length + 1 > request.maxParticipants) throw new ApiError("VALIDATION_ERROR", "Aumenta i posti o riduci gli invitati.");
   for (const inviteeId of invitees) {
