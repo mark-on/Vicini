@@ -253,7 +253,7 @@ export function inferCategoryFromActivityText(text: string): InterestTag {
   if (/\b(?:musica|concerto|coro|canto|cantare|ballo)\b/iu.test(lower)) {
     return "musica";
   }
-  if (/\b(?:ginnastica|yoga|stretching|tai\s*chi|movimento)\b/iu.test(lower)) {
+  if (/\b(?:ginnastica|yoga|stretching|tai\s*chi|movimento|bowling)\b/iu.test(lower)) {
     return "ginnastica_dolce";
   }
   if (/\b(?:fotografia|foto|fotografare)\b/iu.test(lower)) {
@@ -585,6 +585,8 @@ export function extractActivityTitle(text: string): string | undefined {
     return undefined;
   }
 
+  if (/^(?:giocare\s+a\s+)?bowling$/iu.test(cleaned)) return "Partita a bowling";
+
   // Ensure schema minimum length (4 chars) while staying faithful
   if (cleaned.length < 4) {
     return capitalizeFirst(`Incontro: ${cleaned}`);
@@ -599,6 +601,11 @@ export function extractActivityTitle(text: string): string | undefined {
 export function isExplicitEventCreationRequest(text: string): boolean {
   const lower = text.trim().toLowerCase();
   if (!lower) return false;
+
+  // A named activity can be the answer to Vic’s invitation to organize an event.
+  if (/^(?:(?:vorrei|voglio)\s+|mi\s+piacerebbe\s+)?giocare\s+a\s+bowling\b(?:[.!]?|\s+[^?]*)$/iu.test(lower)) {
+    return true;
+  }
 
   // Generic recommendation starters & phrasing always belong to Workflow A (LLM Organizer)
   if (
@@ -624,7 +631,7 @@ export function isExplicitEventCreationRequest(text: string): boolean {
     );
 
   const hasSpecificActivity =
-    /\b(?:partita\s+(?:a|di)\s+carte|carte|burraco|briscola|scopa|scacchi|tombola|pranzo|cena|merenda|colazione|aperitivo|caff[èe]|t[èe]|passeggiat[ae]|camminat[ae]|torneo|serata|pomeriggio\s+di|circolo\s+di\s+lettura|gruppo\s+di\s+lettura|lettura|laboratorio|pittura|ceramica|giardinaggio|ginnastica|cinema|teatro|concerto|musica|mostra|museo|visita)\b/iu.test(
+    /\b(?:partita\s+(?:a|di)\s+carte|carte|burraco|briscola|scopa|scacchi|tombola|bowling|pranzo|cena|merenda|colazione|aperitivo|caff[èe]|t[èe]|passeggiat[ae]|camminat[ae]|torneo|serata|pomeriggio\s+di|circolo\s+di\s+lettura|gruppo\s+di\s+lettura|lettura|laboratorio|pittura|ceramica|giardinaggio|ginnastica|cinema|teatro|concerto|musica|mostra|museo|visita)\b/iu.test(
       lower,
     );
 

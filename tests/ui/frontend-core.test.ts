@@ -174,6 +174,22 @@ describe("Frontend Core — DEC-20 Vic Router, Event Drafts, Stateful Mocks, Car
     }
   });
 
+  it("starts a bowling draft from the activity name and keeps the selected activity", () => {
+    const request = "Giocare a Bowling";
+    expect(routeVicMessage(request)).toEqual({
+      intentKind: "organize_request",
+      workflow: "user_event_draft",
+      draftAction: "start",
+    });
+    const { draft } = createDraftFromRequest(request, DEMO_CONNECTIONS.accepted);
+    expect(draft.title).toBe("Partita a bowling");
+    expect(draft.venueId).toBeNull();
+    expect(getNextMissingDraftField(draft)).toBe("dateStr");
+    expect(routeVicMessage("Organizza una partita a bowling")).toMatchObject({
+      workflow: "user_event_draft",
+    });
+  });
+
   it("extracts, preserves, corrects, and validates conversational event drafts in Europe/Rome", () => {
     // Fixed reference instant: Wednesday 2 Dec 2026 14:00 Europe/Rome (CET = UTC+1)
     const refNow = new Date("2026-12-02T13:00:00.000Z");
