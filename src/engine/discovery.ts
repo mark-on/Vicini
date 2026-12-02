@@ -1,28 +1,65 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, lt } from "drizzle-orm";
 import type { OrganizeRequestDTO } from "../contracts/planner";
 import type { GetProfileResponse } from "../contracts/profile";
 import type { SessionUserDTO } from "../contracts/session";
 import type { Db } from "../db/client";
-import { events, participations, profiles, users, venues } from "../db/schema";
+import { events, interests, participations, profiles, users, venues } from "../db/schema";
 import { overlapsEnrollment, timeWindow } from "./availability";
 import { allowedTime, declaredSlot, proximity } from "./constraints";
 import { interestSignals, type Evidence } from "./interest";
 import type { Option } from "./options";
 
-export function discoverPeople(db: Db, me: GetProfileResponse, related: Set<string>, excluded: Set<string>): Option[] {
+export function discoverPeople(db: Db, me: GetProfileResponse, related: Set<string>, excluded: Set<string>, now = new Date()): Option[] {
   return db.select().from(profiles).innerJoin(users, eq(users.id, profiles.userId))
     .where(and(eq(profiles.discoverable, true), eq(users.role, "senior"))).orderBy(users.id).all().flatMap(({ users: user, user_profiles: person }) => {
       if (user.id === me.profile.userId || related.has(user.id) || excluded.has(user.id)) return [];
       const zoneProximity = proximity(me.profile.neighborhood, person.neighborhood);
       if (zoneProximity === "other_zone") return [];
+      // Discovery opt-in exposes shared explicit tags, never inferred weights or
+      // private group-planning preferences. Missing records describe platform
+      // observations only, not the person's relationships outside Vicini.
+      const explicit = new Set(me.explicitInterests);
+      const sharedInterests = db.select({ tag: interests.tag }).from(interests)
+        .where(eq(interests.userId, user.id)).orderBy(interests.tag).all()
+        .map(({ tag }) => tag).filter((tag) => explicit.has(tag));
+      const evidence: Evidence[] = [
+        { factCode: "SAME_OR_ADJACENT_NEIGHBORHOOD", factDetail: { zoneProximity } },
+        { factCode: "NEW_PEOPLE_OPPORTUNITY", factDetail: { newPeopleCount: 1 } },
+        ...sharedInterests.slice(0, 3).map((tag): Evidence => ({
+          factCode: "EXPLICIT_INTEREST_MATCH", factDetail: { interestTag: tag },
+        })),
+      ];
+
+      // Count distinct past events only when both people explicitly recorded
+      // attendance and allow their participation to be shown.
+      let sharedPastEventsCount = 0;
+      if (person.showInEventLists && me.profile.showInEventLists) {
+        const mine = new Set(db.select({ eventId: participations.eventId }).from(participations)
+          .where(and(eq(participations.userId, me.profile.userId), eq(participations.status, "attended"))).all()
+          .map(({ eventId }) => eventId));
+        sharedPastEventsCount = db.select({ eventId: events.id }).from(participations)
+          .innerJoin(events, eq(events.id, participations.eventId))
+          .where(and(eq(participations.userId, user.id), eq(participations.status, "attended"),
+            eq(events.status, "published"), lt(events.endsAt, now.toISOString()))).all()
+          .filter(({ eventId }) => mine.has(eventId)).length;
+        if (sharedPastEventsCount) evidence.push({
+          factCode: "CO_ATTENDANCE_HISTORY", factDetail: { sharedPastEventsCount },
+        });
+      }
+      // Existing consent flags do not authorize exposing intermediary edges.
+      // Keep mutual-connection counts unavailable until a graph-sharing grant
+      // is approved, rather than deriving them from private relationships.
+      const mutualConnectionsCount = 0;
       return [{
-        candidate: { optionType: "discoverable_person", noveltyBucket: "stretch", engineScore: zoneProximity === "same_zone" ? 0.6 : 0.45,
-          zoneProximity, optionSignals: { sharedInterestTags: [], affineInterestTags: [], overlappingSlotCount: 0,
-            mutualConnectionsCount: 0, sharedPastEventsCount: 0, ageRangeCode: person.ageRange } },
-        evidence: [{ factCode: "SAME_OR_ADJACENT_NEIGHBORHOOD", factDetail: { zoneProximity } }],
+        candidate: { optionType: "discoverable_person", noveltyBucket: "stretch",
+          engineScore: Math.min(1, (zoneProximity === "same_zone" ? 0.6 : 0.45) +
+            Math.min(sharedInterests.length, 3) * 0.05 + Math.min(sharedPastEventsCount, 2) * 0.025),
+          zoneProximity, optionSignals: { sharedInterestTags: sharedInterests, affineInterestTags: [], overlappingSlotCount: 0,
+            mutualConnectionsCount, sharedPastEventsCount, ageRangeCode: person.ageRange } },
+        evidence,
         target: { targetType: "discoverable_person", targetUserId: user.id, person: {
           userId: user.id, displayName: user.displayName, ageRange: person.ageRange, neighborhood: person.neighborhood,
-          bioIt: person.bioIt, sharedInterests: [], mutualConnectionsCount: 0, sharedPastEventsCount: 0,
+          bioIt: person.bioIt, sharedInterests, mutualConnectionsCount, sharedPastEventsCount,
         } },
       }];
     });

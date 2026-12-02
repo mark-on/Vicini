@@ -25,7 +25,7 @@ export function buildPlanningEnvelope(sessionUserId: string, request: OrganizeRe
     const excludes = new Set(request.excludeIds);
     const people = objective.objectiveType === "discover_people";
     const groups = objective.objectiveType === "organize_neighbors_activity" || objective.objectiveType === "maintain_relationships";
-    const pool = people ? discoverPeople(db, me, related, excludes) : groups
+    const pool = people ? discoverPeople(db, me, related, excludes, now) : groups
       ? planNeighbors(db, actor, me, request, connected, now)
       : discoverEvents(db, actor, me, request, connected, excludes, now);
     const { feasibleOptions, pseudonymMap } = rankOptions(pool);
