@@ -124,10 +124,10 @@ export function DemoLabel({
 }) {
   return (
     <span
-      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#D97706] bg-[#FEF3C7] px-2.5 min-[380px]:px-3 py-0.5 text-[14px] min-[380px]:text-[15px] font-bold leading-snug text-[#78350F] whitespace-normal break-words text-left ${className}`}
+      className={`inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-2xl border border-[#D97706] bg-[#FEF3C7] px-3 py-1 text-[13px] min-[380px]:text-[15px] font-bold leading-snug text-[#78350F] whitespace-normal [overflow-wrap:anywhere] text-left ${className}`}
     >
       <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
-      <span>{text}</span>
+      <span className="min-w-0">{text}</span>
     </span>
   );
 }
