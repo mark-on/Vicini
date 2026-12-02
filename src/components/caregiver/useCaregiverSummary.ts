@@ -1,15 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { CaregiverSummaryDTO } from "@/lib/caregiver-types";
+import {
+  SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
+  type CaregiverSummaryResponse,
+} from "@/contracts";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
-import { buildDemoCaregiverSummary } from "@/mocks/demo-data";
 
 export type CaregiverLoadState =
   | { status: "loading" }
   | {
       status: "available";
-      summary: CaregiverSummaryDTO;
+      summary: CaregiverSummaryResponse;
       isSyntheticPreview: boolean;
     }
   | { status: "unauthenticated"; message: string }
@@ -63,7 +65,7 @@ export function useCaregiverSummary(seniorId = "usr_maria") {
       if (prev.status !== "unavailable") return prev;
       return {
         status: "available",
-        summary: buildDemoCaregiverSummary(),
+        summary: SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
         isSyntheticPreview: true,
       };
     });

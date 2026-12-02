@@ -1,4 +1,5 @@
 import {
+  CaregiverSummaryResponseSchema,
   ConfirmProposalResponseSchema,
   ConnectionsListResponseSchema,
   CreateEventResponseSchema,
@@ -7,6 +8,7 @@ import {
   EventDetailResponseSchema,
   EventListResponseSchema,
   EventParticipationResponseSchema,
+  GetCaregiverGrantsResponseSchema,
   GetProfileResponseSchema,
   GetSessionResponseSchema,
   InterestOverrideResponseSchema,
@@ -15,8 +17,12 @@ import {
   RequestConnectionResponseSchema,
   RespondConnectionResponseSchema,
   RespondInvitationResponseSchema,
+  SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
+  SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE,
   SwitchSessionResponseSchema,
+  UpdateCaregiverGrantsResponseSchema,
   type ApiErrorCode,
+  type CaregiverSummaryResponse,
   type ConfirmProposalBody,
   type ConfirmProposalResponse,
   type ConnectionsListResponse,
@@ -28,6 +34,7 @@ import {
   type EventDetailResponse,
   type EventListResponse,
   type EventParticipationResponse,
+  type GetCaregiverGrantsResponse,
   type GetProfileResponse,
   type GetSessionResponse,
   type InterestOverrideRequest,
@@ -40,19 +47,12 @@ import {
   type RespondConnectionResponse,
   type RespondInvitationResponse,
   type SwitchSessionResponse,
+  type UpdateCaregiverGrantsRequest,
+  type UpdateCaregiverGrantsResponse,
   type UpdateProfileRequest,
 } from "@/contracts";
 import type { ZodType } from "zod";
 import {
-  CaregiverPermissionGrantsSchema,
-  CaregiverSummaryDTOSchema,
-  type CaregiverPermissionGrants,
-  type CaregiverSummaryDTO,
-  type UpdateCaregiverPermissionsRequest,
-} from "@/lib/caregiver-types";
-import {
-  buildDemoCaregiverPermissions,
-  buildDemoCaregiverSummary,
   buildDemoOrganizationPlan,
   DEMO_CONNECTIONS,
   DEMO_DAILY_QUESTION,
@@ -146,7 +146,9 @@ async function requestJson<T>(
 
   if (!response.ok || !envelope || envelope.ok !== true) {
     const err =
-      envelope && "error" in envelope && envelope.error ? envelope.error : undefined;
+      envelope && "error" in envelope && envelope.error
+        ? envelope.error
+        : undefined;
     throw new ViciniApiError(
       err?.messageIt ??
         (response.status === 404
@@ -516,10 +518,8 @@ export const viciniApi = {
   },
 
   /**
-   * Calls the live Mode B Planner endpoint POST /api/planner/organize.
-   * When NEXT_PUBLIC_USE_MOCKS=false, HTTP 404 or server errors are NEVER
-   * silently replaced with simulated proposals; real backend deterministic_fallback
-   * responses (HTTP 200) are preserved and rendered transparently.
+   * Calls POST /api/planner/organize.
+   * When NEXT_PUBLIC_USE_MOCKS=false, HTTP 404 or errors are never silently mocked.
    */
   async organize(
     payload: OrganizeRequestDTO,
@@ -544,10 +544,6 @@ export const viciniApi = {
     return { data, isDemoFallback: false };
   },
 
-  /**
-   * Calls POST /api/planner/proposals/:proposalId/confirm.
-   * Never silently fakes confirmation when NEXT_PUBLIC_USE_MOCKS=false.
-   */
   async confirmProposal(
     proposalId: string,
     body: ConfirmProposalBody = {},
@@ -564,74 +560,71 @@ export const viciniApi = {
   },
 
   /**
-   * Server-authorized Caregiver Summary (P1).
-   * Enforces granular grants and ProtectedSection states server-side; never
-   * falls back to senior endpoints or localStorage when NEXT_PUBLIC_USE_MOCKS=false.
+   * Official DEC-20 Caregiver endpoints (`src/contracts/caregiver.ts`).
    */
   async getCaregiverSummary(
     seniorId: string,
-  ): Promise<ApiResult<CaregiverSummaryDTO>> {
+  ): Promise<ApiResult<CaregiverSummaryResponse>> {
     if (isExplicitMockMode()) {
       return {
-        data: buildDemoCaregiverSummary(),
+        data: SYNTHETIC_CAREGIVER_SUMMARY_RESPONSE,
         isDemoFallback: true,
       };
     }
     const data = await requestJson(
       `/api/caregiver/summary/${encodeURIComponent(seniorId)}`,
-      CaregiverSummaryDTOSchema,
+      CaregiverSummaryResponseSchema,
     );
     return { data, isDemoFallback: false };
   },
 
-  async getCaregiverPermissions(): Promise<ApiResult<CaregiverPermissionGrants>> {
+  async getCaregiverGrants(): Promise<ApiResult<GetCaregiverGrantsResponse>> {
     if (isExplicitMockMode()) {
       return {
-        data: buildDemoCaregiverPermissions(),
+        data: SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE,
         isDemoFallback: true,
       };
     }
     const data = await requestJson(
-      "/api/caregiver/permissions",
-      CaregiverPermissionGrantsSchema,
+      "/api/users/me/caregiver-grants",
+      GetCaregiverGrantsResponseSchema,
     );
     return { data, isDemoFallback: false };
   },
 
-  async updateCaregiverPermissions(
-    payload: UpdateCaregiverPermissionsRequest,
-  ): Promise<ApiResult<CaregiverPermissionGrants>> {
+  async updateCaregiverGrants(
+    payload: UpdateCaregiverGrantsRequest,
+  ): Promise<ApiResult<UpdateCaregiverGrantsResponse>> {
     if (isExplicitMockMode()) {
+      const base = SYNTHETIC_GET_CAREGIVER_GRANTS_RESPONSE.relationships[0]!;
+      const nextStatus = payload.relationshipStatus ?? "active";
+      const grantedScopes =
+        nextStatus === "revoked"
+          ? []
+          : (Object.entries(payload.grants)
+              .filter(([, enabled]) => enabled)
+              .map(([scope]) => scope) as UpdateCaregiverGrantsResponse["grantedScopes"]);
       return {
         data: {
-          ...buildDemoCaregiverPermissions(),
-          scopes: payload.scopes,
+          ...base,
+          caregiverUserId: payload.caregiverUserId,
+          relationshipStatus: nextStatus,
+          grants: payload.grants,
+          grantedScopes,
+          updatedAt: new Date().toISOString(),
+          revokedAt: nextStatus === "revoked" ? new Date().toISOString() : null,
         },
         isDemoFallback: true,
       };
     }
     const data = await requestJson(
-      "/api/caregiver/permissions",
-      CaregiverPermissionGrantsSchema,
+      "/api/users/me/caregiver-grants",
+      UpdateCaregiverGrantsResponseSchema,
       {
         method: "PUT",
         body: JSON.stringify(payload),
       },
     );
     return { data, isDemoFallback: false };
-  },
-
-  async revokeCaregiverRelationship(
-    relationshipId: string,
-  ): Promise<ApiResult<{ revoked: true }>> {
-    if (isExplicitMockMode()) {
-      return { data: { revoked: true }, isDemoFallback: true };
-    }
-    await requestJson(
-      `/api/caregiver/relationships/${encodeURIComponent(relationshipId)}`,
-      CaregiverPermissionGrantsSchema,
-      { method: "DELETE" },
-    );
-    return { data: { revoked: true }, isDemoFallback: false };
   },
 };

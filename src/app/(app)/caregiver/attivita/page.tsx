@@ -5,6 +5,7 @@ import { Calendar } from "lucide-react";
 import { CaregiverShell } from "@/components/layout/CaregiverShell";
 import {
   CaregiverAccessRevokedCard,
+  CaregiverActivityRow,
   CaregiverServerUnavailableCard,
   NonClinicalDisclaimer,
   ProtectedSectionView,
@@ -18,7 +19,6 @@ import {
   LoadingCard,
   SegmentedControl,
 } from "@/components/ui/Primitives";
-import { EventCard } from "@/components/events/EventCard";
 
 type CaregiverAttivitaTab = "prossime" | "storico";
 
@@ -26,14 +26,14 @@ export default function CaregiverAttivitaPage() {
   const { state, reload, openSyntheticPreview } = useCaregiverSummary("usr_maria");
   const [tab, setTab] = useState<CaregiverAttivitaTab>("prossime");
 
-  const unreadCount =
+  const updatesCount =
     state.status === "available" &&
-    state.summary.notifications.status === "available"
-      ? state.summary.notifications.data.filter((n) => !n.read).length
+    state.summary.sections.upcoming_activities.status === "available"
+      ? state.summary.sections.upcoming_activities.data.totalCount
       : 0;
 
   return (
-    <CaregiverShell unreadCount={unreadCount}>
+    <CaregiverShell unreadCount={updatesCount}>
       <div className="space-y-5">
         <header className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -77,17 +77,17 @@ export default function CaregiverAttivitaPage() {
             {tab === "prossime" ? (
               <ProtectedSectionView
                 label="Attività in programma"
-                section={state.summary.upcomingEvents}
-                renderAvailable={(events) =>
-                  events.length === 0 ? (
+                section={state.summary.sections.upcoming_activities}
+                renderAvailable={(upcoming) =>
+                  upcoming.items.length === 0 ? (
                     <EmptyState
                       title="Nessuna attività in programma"
                       description="Quando la persona assistita confermerà una partecipazione, comparirà qui secondo le sue autorizzazioni."
                     />
                   ) : (
                     <div className="space-y-3">
-                      {events.map((evt) => (
-                        <EventCard key={evt.id} event={evt} compact />
+                      {upcoming.items.map((item) => (
+                        <CaregiverActivityRow key={item.eventId} item={item} />
                       ))}
                     </div>
                   )
@@ -96,17 +96,17 @@ export default function CaregiverAttivitaPage() {
             ) : (
               <ProtectedSectionView
                 label="Storico attività"
-                section={state.summary.pastEvents}
-                renderAvailable={(events) =>
-                  events.length === 0 ? (
+                section={state.summary.sections.activity_history}
+                renderAvailable={(history) =>
+                  history.items.length === 0 ? (
                     <EmptyState
                       title="Nessuna attività nello storico"
-                      description="Gli incontri conclusi compariranno in questa sezione."
+                      description={`Nessuna attività registrata negli ultimi ${history.windowDays} giorni.`}
                     />
                   ) : (
                     <div className="space-y-3">
-                      {events.map((evt) => (
-                        <EventCard key={evt.id} event={evt} compact />
+                      {history.items.map((item) => (
+                        <CaregiverActivityRow key={item.eventId} item={item} />
                       ))}
                     </div>
                   )
