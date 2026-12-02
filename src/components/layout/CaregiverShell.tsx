@@ -7,9 +7,15 @@ import { ArrowLeft, Bell, Calendar, Home, User } from "lucide-react";
 import { ViciniLogo } from "@/components/ui/ViciniBrand";
 import { useApp } from "./AppContext";
 
-export function CaregiverShell({ children }: { children: React.ReactNode }) {
+export function CaregiverShell({
+  children,
+  unreadCount = 0,
+}: {
+  children: React.ReactNode;
+  unreadCount?: number;
+}) {
   const pathname = usePathname();
-  const { caregiverUnreadCount, toast, clearToast } = useApp();
+  const { toast, clearToast } = useApp();
 
   const navItems = [
     { href: "/caregiver", label: "Home", icon: Home },
@@ -19,7 +25,7 @@ export function CaregiverShell({ children }: { children: React.ReactNode }) {
       href: "/caregiver/notifiche",
       label: "Notifiche",
       icon: Bell,
-      badge: caregiverUnreadCount,
+      badge: unreadCount,
     },
   ];
 
@@ -52,7 +58,7 @@ export function CaregiverShell({ children }: { children: React.ReactNode }) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-20 left-1/2 z-[1100] w-[calc(100%-2rem)] max-w-md -translate-x-1/2"
+          className="fixed bottom-24 left-1/2 z-[1100] w-[calc(100%-2rem)] max-w-md -translate-x-1/2"
         >
           <div className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#86EFAC] bg-[#F0FDF4] px-4 py-3 text-[17px] font-bold text-[#14532D] shadow-lg">
             <span>{toast.text}</span>

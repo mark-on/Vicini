@@ -10,3 +10,12 @@
   font-family: inherit;
   z-index: 1;
 }
+
+.vicini-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.vicini-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

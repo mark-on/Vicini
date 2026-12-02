@@ -8,6 +8,7 @@ import {
   ChevronRight,
   HeartHandshake,
   HelpCircle,
+  Lock,
   Plus,
   Settings,
   ShieldCheck,
@@ -30,13 +31,14 @@ import {
   type NoveltyPreference,
   type SocialActivityPace,
 } from "@/contracts";
+import type { CaregiverPermissionGrants } from "@/lib/caregiver-types";
 import { SeniorShell } from "@/components/layout/SeniorShell";
 import { useApp } from "@/components/layout/AppContext";
 import {
   Badge,
   Button,
   Card,
-  DemoLabel,
+  ConfirmDialog,
   ErrorBanner,
   LoadingCard,
   ToggleSwitch,
@@ -59,6 +61,12 @@ type ProfileSection =
   | "aiuto"
   | null;
 
+type CaregiverGrantsState =
+  | { status: "loading" }
+  | { status: "ready"; grants: CaregiverPermissionGrants }
+  | { status: "unavailable" }
+  | { status: "error"; message: string };
+
 const SLOT_LABELS: Record<string, string> = {
   weekday_morning: "Mattina (feriali)",
   weekday_afternoon: "Pomeriggio (feriali)",
@@ -69,20 +77,17 @@ const SLOT_LABELS: Record<string, string> = {
 };
 
 export default function ProfiloPage() {
-  const {
-    sessionUser,
-    loadingSession,
-    caregiverConsent,
-    updateCaregiverConsent,
-    refreshCounts,
-    showToast,
-  } = useApp();
+  const { sessionUser, loadingSession, refreshCounts, showToast } = useApp();
 
   const [profileData, setProfileData] = useState<GetProfileResponse | null>(
     null,
   );
   const [connections, setConnections] =
     useState<ConnectionsListResponse | null>(null);
+  const [grantsState, setGrantsState] = useState<CaregiverGrantsState>({
+    status: "loading",
+  });
+  const [revokeConfirmOpen, setRevokeConfirmOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +97,29 @@ export default function ProfiloPage() {
       : null,
   );
   const [interestPickerOpen, setInterestPickerOpen] = useState(false);
+
+  const loadCaregiverGrants = useCallback(async () => {
+    setGrantsState({ status: "loading" });
+    try {
+      const res = await viciniApi.getCaregiverPermissions();
+      setGrantsState({ status: "ready", grants: res.data });
+    } catch (err) {
+      if (
+        err instanceof ViciniApiError &&
+        (err.code === "ENDPOINT_UNAVAILABLE" || err.status === 404)
+      ) {
+        setGrantsState({ status: "unavailable" });
+        return;
+      }
+      setGrantsState({
+        status: "error",
+        message:
+          err instanceof ViciniApiError
+            ? err.message
+            : "Impossibile caricare le autorizzazioni Caregiver.",
+      });
+    }
+  }, []);
 
   const loadProfileData = useCallback(async () => {
     if (!sessionUser) return;
@@ -104,6 +132,7 @@ export default function ProfiloPage() {
       ]);
       setProfileData(profRes.data);
       setConnections(connRes.data);
+      await loadCaregiverGrants();
     } catch (err) {
       setError(
         err instanceof ViciniApiError
@@ -113,7 +142,7 @@ export default function ProfiloPage() {
     } finally {
       setLoading(false);
     }
-  }, [sessionUser]);
+  }, [sessionUser, loadCaregiverGrants]);
 
   useEffect(() => {
     if (loadingSession || !sessionUser) return;
@@ -139,6 +168,61 @@ export default function ProfiloPage() {
           : "Non siamo riusciti a salvare le modifiche.",
         "error",
       );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function updateServerGrant(
+    scopeKey: keyof CaregiverPermissionGrants["scopes"],
+    value: boolean,
+  ) {
+    if (grantsState.status !== "ready") return;
+    setSaving(true);
+    try {
+      const nextScopes = {
+        ...grantsState.grants.scopes,
+        [scopeKey]: value,
+      };
+      const res = await viciniApi.updateCaregiverPermissions({
+        relationshipId: grantsState.grants.relationshipId,
+        scopes: nextScopes,
+      });
+      setGrantsState({ status: "ready", grants: res.data });
+      showToast("Autorizzazione Caregiver aggiornata sul server.", "success");
+    } catch (err) {
+      showToast(
+        err instanceof ViciniApiError
+          ? err.message
+          : "Impossibile aggiornare l'autorizzazione Caregiver.",
+        "error",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleRevokeCaregiver() {
+    if (grantsState.status !== "ready") return;
+    setSaving(true);
+    try {
+      await viciniApi.revokeCaregiverRelationship(
+        grantsState.grants.relationshipId,
+      );
+      setGrantsState({
+        status: "ready",
+        grants: { ...grantsState.grants, status: "revoked" },
+      });
+      setRevokeConfirmOpen(false);
+      showToast("Accesso Caregiver revocato immediatamente.", "info");
+    } catch (err) {
+      showToast(
+        err instanceof ViciniApiError
+          ? err.message
+          : "Impossibile revocare l'accesso Caregiver.",
+        "error",
+      );
+      setRevokeConfirmOpen(false);
     } finally {
       setSaving(false);
     }
@@ -258,7 +342,8 @@ export default function ProfiloPage() {
                   {profile.displayName}
                 </h2>
                 <p className="mt-0.5 text-[17px] text-[#44403C]">
-                  {getNeighborhoodLabel(profile.neighborhood)} · {profile.ageRange} anni
+                  {getNeighborhoodLabel(profile.neighborhood)} ·{" "}
+                  {profile.ageRange} anni
                 </p>
                 {profile.bioIt ? (
                   <p className="mt-1.5 text-[16px] text-[#292524]">
@@ -295,7 +380,7 @@ export default function ProfiloPage() {
                   return (
                     <span
                       key={tag}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[16px] font-bold bg-white ${theme.border} ${theme.text}`}
+                      className={`inline-flex items-center gap-1.5 rounded-full border bg-white px-3.5 py-1.5 text-[16px] font-bold ${theme.border} ${theme.text}`}
                     >
                       <CategoryIcon tag={tag} className="h-5 w-5" />
                       {getInterestLabel(tag)}
@@ -305,7 +390,7 @@ export default function ProfiloPage() {
               </div>
 
               {interestPickerOpen ? (
-                <div className="rounded-2xl border border-[#B6E5C6] bg-white p-4 space-y-3">
+                <div className="space-y-3 rounded-2xl border border-[#B6E5C6] bg-white p-4">
                   <p className="text-[16px] font-bold text-[#0F172A]">
                     Tocca per aggiungere o rimuovere (da 1 a 8 interessi):
                   </p>
@@ -325,7 +410,11 @@ export default function ProfiloPage() {
                               : "border-[#D8D4C9] bg-[#FAF9F6] text-[#1A1A1A]"
                           }`}
                         >
-                          {active ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                          {active ? (
+                            <Check className="h-4 w-4" />
+                          ) : (
+                            <Plus className="h-4 w-4" />
+                          )}
                           {getInterestLabel(tag)}
                         </button>
                       );
@@ -333,7 +422,7 @@ export default function ProfiloPage() {
                   </div>
 
                   {profileData.inferredInterests.length > 0 ? (
-                    <div className="border-t border-[#E4E0D5] pt-3 space-y-2">
+                    <div className="space-y-2 border-t border-[#E4E0D5] pt-3">
                       <p className="text-[16px] font-bold text-[#0F172A]">
                         Suggeriti dalle tue Domande del giorno:
                       </p>
@@ -376,12 +465,17 @@ export default function ProfiloPage() {
             {/* 4 Clean Navigation / Accordion Menu Cards */}
             <div className="space-y-3">
               {/* 1. Le mie conoscenze */}
-              <div id="conoscenze" className="rounded-3xl border border-[#DFDBD0] bg-white overflow-hidden">
+              <div
+                id="conoscenze"
+                className="overflow-hidden rounded-3xl border border-[#DFDBD0] bg-white"
+              >
                 <button
                   type="button"
                   aria-expanded={openSection === "conoscenze"}
                   onClick={() =>
-                    setOpenSection(openSection === "conoscenze" ? null : "conoscenze")
+                    setOpenSection(
+                      openSection === "conoscenze" ? null : "conoscenze",
+                    )
                   }
                   className="flex min-h-[68px] w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-[#FAF9F6] cursor-pointer"
                 >
@@ -402,7 +496,7 @@ export default function ProfiloPage() {
                 </button>
 
                 {openSection === "conoscenze" && connections ? (
-                  <div className="border-t border-[#ECE8DE] p-5 space-y-4">
+                  <div className="space-y-4 border-t border-[#ECE8DE] p-5">
                     {connections.pendingReceived.length > 0 ? (
                       <div className="space-y-2.5">
                         <h3 className="text-[18px] font-extrabold text-[#7C2D12]">
@@ -411,14 +505,15 @@ export default function ProfiloPage() {
                         {connections.pendingReceived.map((req) => (
                           <div
                             key={req.relationshipId}
-                            className="rounded-2xl border border-[#F8D7A0] bg-[#FFF4E0] p-4 space-y-3"
+                            className="space-y-3 rounded-2xl border border-[#F8D7A0] bg-[#FFF4E0] p-4"
                           >
                             <div>
                               <p className="text-[19px] font-extrabold text-[#0F172A]">
                                 {req.displayName}
                               </p>
                               <p className="text-[16px] text-[#44403C]">
-                                {getNeighborhoodLabel(req.neighborhood)} · {req.ageRange} anni
+                                {getNeighborhoodLabel(req.neighborhood)} ·{" "}
+                                {req.ageRange} anni
                               </p>
                             </div>
                             <div className="flex gap-2.5">
@@ -506,7 +601,7 @@ export default function ProfiloPage() {
               </div>
 
               {/* 2. Consensi e privacy */}
-              <div className="rounded-3xl border border-[#DFDBD0] bg-white overflow-hidden">
+              <div className="overflow-hidden rounded-3xl border border-[#DFDBD0] bg-white">
                 <button
                   type="button"
                   aria-expanded={openSection === "privacy"}
@@ -529,7 +624,7 @@ export default function ProfiloPage() {
                 </button>
 
                 {openSection === "privacy" ? (
-                  <div className="border-t border-[#ECE8DE] p-5 space-y-4">
+                  <div className="space-y-4 border-t border-[#ECE8DE] p-5">
                     <p className="text-[16px] text-[#44403C]">
                       Scegli liberamente cosa condividere. Puoi cambiare idea in ogni momento.
                     </p>
@@ -604,108 +699,129 @@ export default function ProfiloPage() {
                       }
                     />
 
-                    {/* Granular Caregiver Consent Controls */}
-                    <div className="mt-4 rounded-2xl border-2 border-[#D0C0FA] bg-[#F7F4FF] p-4 space-y-3">
+                    {/* Server-Enforced Caregiver Permissions (zero localStorage auth) */}
+                    <div className="mt-4 space-y-3 rounded-2xl border-2 border-[#D0C0FA] bg-[#F7F4FF] p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="flex items-center gap-2 text-[19px] font-extrabold text-[#2E1065]">
                           <HeartHandshake className="h-5 w-5" />
-                          Consensi Area Caregiver (Luca)
+                          Autorizzazioni Area Caregiver
                         </h3>
-                        <DemoLabel text="Consenso locale P1" />
+                        <Badge tone="lavender">Gestite dal server</Badge>
                       </div>
-                      <p className="text-[16px] text-[#3B0764]">
-                        Disattivare una voce la nasconde immediatamente nell&apos;Area Caregiver.
-                      </p>
 
-                      <ToggleSwitch
-                        id="cg-access-all"
-                        label="Consenti accesso Area Caregiver"
-                        checked={caregiverConsent.caregiverAccessEnabled}
-                        onChange={(v) =>
-                          updateCaregiverConsent({
-                            ...caregiverConsent,
-                            caregiverAccessEnabled: v,
-                          })
-                        }
-                      />
-
-                      {caregiverConsent.caregiverAccessEnabled ? (
-                        <div className="space-y-2.5">
-                          <ToggleSwitch
-                            id="cg-events"
-                            label="Condividi attività in programma"
-                            checked={caregiverConsent.shareUpcomingEvents}
-                            onChange={(v) =>
-                              updateCaregiverConsent({
-                                ...caregiverConsent,
-                                shareUpcomingEvents: v,
-                              })
-                            }
-                          />
-                          <ToggleSwitch
-                            id="cg-connections"
-                            label="Condividi numero conoscenze"
-                            checked={caregiverConsent.shareConnectionsCount}
-                            onChange={(v) =>
-                              updateCaregiverConsent({
-                                ...caregiverConsent,
-                                shareConnectionsCount: v,
-                              })
-                            }
-                          />
-                          <ToggleSwitch
-                            id="cg-interests"
-                            label="Condividi interessi e preferenze sociali"
-                            checked={caregiverConsent.shareInterestsAndPreferences}
-                            onChange={(v) =>
-                              updateCaregiverConsent({
-                                ...caregiverConsent,
-                                shareInterestsAndPreferences: v,
-                              })
-                            }
-                          />
-                          <ToggleSwitch
-                            id="cg-social-index"
-                            label="Condividi indice attività sociale (demo)"
-                            checked={caregiverConsent.shareSocialActivityIndex}
-                            onChange={(v) =>
-                              updateCaregiverConsent({
-                                ...caregiverConsent,
-                                shareSocialActivityIndex: v,
-                              })
-                            }
-                          />
-                          <ToggleSwitch
-                            id="cg-steps"
-                            label="Condividi passi giornalieri (demo)"
-                            checked={caregiverConsent.shareDemoDailySteps}
-                            onChange={(v) =>
-                              updateCaregiverConsent({
-                                ...caregiverConsent,
-                                shareDemoDailySteps: v,
-                              })
-                            }
-                          />
-                          <ToggleSwitch
-                            id="cg-notifs"
-                            label="Condividi notifiche di attività"
-                            checked={caregiverConsent.shareActivityNotifications}
-                            onChange={(v) =>
-                              updateCaregiverConsent({
-                                ...caregiverConsent,
-                                shareActivityNotifications: v,
-                              })
-                            }
-                          />
+                      {grantsState.status === "loading" ? (
+                        <p className="text-[16px] text-[#3B0764]">
+                          Verifica autorizzazioni sul server...
+                        </p>
+                      ) : grantsState.status === "unavailable" ? (
+                        <div className="flex items-start gap-2.5 rounded-xl border border-[#D0C0FA] bg-white p-3.5 text-[16px] text-[#292524]">
+                          <Lock className="mt-0.5 h-5 w-5 shrink-0 text-[#6D28D9]" />
+                          <p>
+                            Le autorizzazioni Caregiver lato server (
+                            <code>/api/caregiver/permissions</code>) sono in attesa di attivazione backend. Per sicurezza, nessun dato protetto viene condiviso tramite memoria locale del browser.
+                          </p>
                         </div>
-                      ) : null}
+                      ) : grantsState.status === "error" ? (
+                        <ErrorBanner
+                          message={grantsState.message}
+                          onRetry={() => void loadCaregiverGrants()}
+                        />
+                      ) : grantsState.grants.status === "revoked" ? (
+                        <p className="rounded-xl bg-white p-3.5 text-[17px] font-bold text-[#7C2D12]">
+                          Accesso revocato per {grantsState.grants.caregiverDisplayName}. Nessun dato viene condiviso.
+                        </p>
+                      ) : (
+                        <div className="space-y-2.5">
+                          <p className="text-[16px] text-[#3B0764]">
+                            Familiare collegato:{" "}
+                            <strong>
+                              {grantsState.grants.caregiverDisplayName}
+                            </strong>
+                            . Ogni modifica ha effetto immediato sul server.
+                          </p>
+                          <ToggleSwitch
+                            id="cg-grant-events"
+                            label="Condividi attività in programma"
+                            checked={grantsState.grants.scopes.upcomingEvents}
+                            disabled={saving}
+                            onChange={(v) =>
+                              void updateServerGrant("upcomingEvents", v)
+                            }
+                          />
+                          <ToggleSwitch
+                            id="cg-grant-connections"
+                            label="Condividi numero conoscenze"
+                            checked={grantsState.grants.scopes.connectionsCount}
+                            disabled={saving}
+                            onChange={(v) =>
+                              void updateServerGrant("connectionsCount", v)
+                            }
+                          />
+                          <ToggleSwitch
+                            id="cg-grant-interests"
+                            label="Condividi interessi e preferenze sociali"
+                            checked={
+                              grantsState.grants.scopes.interestsAndPreferences
+                            }
+                            disabled={saving}
+                            onChange={(v) =>
+                              void updateServerGrant(
+                                "interestsAndPreferences",
+                                v,
+                              )
+                            }
+                          />
+                          <ToggleSwitch
+                            id="cg-grant-activity"
+                            label="Condividi indicatore attività registrata (28 giorni)"
+                            checked={
+                              grantsState.grants.scopes.recordedSocialActivity
+                            }
+                            disabled={saving}
+                            onChange={(v) =>
+                              void updateServerGrant(
+                                "recordedSocialActivity",
+                                v,
+                              )
+                            }
+                          />
+                          <ToggleSwitch
+                            id="cg-grant-steps"
+                            label="Condividi passi giornalieri (fonte sintetica)"
+                            checked={grantsState.grants.scopes.syntheticSteps}
+                            disabled={saving}
+                            onChange={(v) =>
+                              void updateServerGrant("syntheticSteps", v)
+                            }
+                          />
+                          <ToggleSwitch
+                            id="cg-grant-notifs"
+                            label="Condividi notifiche di attività"
+                            checked={grantsState.grants.scopes.notifications}
+                            disabled={saving}
+                            onChange={(v) =>
+                              void updateServerGrant("notifications", v)
+                            }
+                          />
+                          <div className="pt-2">
+                            <Button
+                              variant="danger"
+                              fullWidth
+                              disabled={saving}
+                              onClick={() => setRevokeConfirmOpen(true)}
+                            >
+                              Revoca subito accesso Caregiver
+                            </Button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ) : null}
               </div>
 
               {/* 3. Impostazioni */}
-              <div className="rounded-3xl border border-[#DFDBD0] bg-white overflow-hidden">
+              <div className="overflow-hidden rounded-3xl border border-[#DFDBD0] bg-white">
                 <button
                   type="button"
                   aria-expanded={openSection === "impostazioni"}
@@ -730,7 +846,7 @@ export default function ProfiloPage() {
                 </button>
 
                 {openSection === "impostazioni" ? (
-                  <div className="border-t border-[#ECE8DE] p-5 space-y-5">
+                  <div className="space-y-5 border-t border-[#ECE8DE] p-5">
                     <div>
                       <label
                         htmlFor="pref-neighborhood"
@@ -792,27 +908,29 @@ export default function ProfiloPage() {
                         Ritmo sociale preferito
                       </p>
                       <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        {SOCIAL_ACTIVITY_PACES.map((pace: SocialActivityPace) => (
-                          <button
-                            key={pace}
-                            type="button"
-                            disabled={saving}
-                            aria-pressed={profile.socialActivityPace === pace}
-                            onClick={() =>
-                              void savePatch(
-                                { socialActivityPace: pace },
-                                "Ritmo sociale salvato.",
-                              )
-                            }
-                            className={`min-h-[48px] rounded-2xl border-2 px-3 py-2 text-[16px] font-bold cursor-pointer ${
-                              profile.socialActivityPace === pace
-                                ? "border-[#1B5E4A] bg-[#E6F6EC] text-[#14532D]"
-                                : "border-[#D8D4C9] bg-white text-[#292524]"
-                            }`}
-                          >
-                            {PACE_LABELS_IT[pace]}
-                          </button>
-                        ))}
+                        {SOCIAL_ACTIVITY_PACES.map(
+                          (pace: SocialActivityPace) => (
+                            <button
+                              key={pace}
+                              type="button"
+                              disabled={saving}
+                              aria-pressed={profile.socialActivityPace === pace}
+                              onClick={() =>
+                                void savePatch(
+                                  { socialActivityPace: pace },
+                                  "Ritmo sociale salvato.",
+                                )
+                              }
+                              className={`min-h-[48px] rounded-2xl border-2 px-3 py-2 text-[16px] font-bold cursor-pointer ${
+                                profile.socialActivityPace === pace
+                                  ? "border-[#1B5E4A] bg-[#E6F6EC] text-[#14532D]"
+                                  : "border-[#D8D4C9] bg-white text-[#292524]"
+                              }`}
+                            >
+                              {PACE_LABELS_IT[pace]}
+                            </button>
+                          ),
+                        )}
                       </div>
                     </div>
 
@@ -836,7 +954,10 @@ export default function ProfiloPage() {
                                 disabled={saving}
                                 aria-pressed={active}
                                 onClick={() =>
-                                  void toggleAvailability({ dayGroup, timeSlot })
+                                  void toggleAvailability({
+                                    dayGroup,
+                                    timeSlot,
+                                  })
                                 }
                                 className={`flex min-h-[48px] items-center justify-between rounded-2xl border-2 px-4 py-2 text-[16px] font-bold cursor-pointer ${
                                   active
@@ -867,7 +988,7 @@ export default function ProfiloPage() {
               </div>
 
               {/* 4. Aiuto */}
-              <div className="rounded-3xl border border-[#DFDBD0] bg-white overflow-hidden">
+              <div className="overflow-hidden rounded-3xl border border-[#DFDBD0] bg-white">
                 <button
                   type="button"
                   aria-expanded={openSection === "aiuto"}
@@ -890,7 +1011,7 @@ export default function ProfiloPage() {
                 </button>
 
                 {openSection === "aiuto" ? (
-                  <div className="border-t border-[#ECE8DE] p-5 space-y-3 text-[17px] leading-relaxed text-[#292524]">
+                  <div className="space-y-3 border-t border-[#ECE8DE] p-5 text-[17px] leading-relaxed text-[#292524]">
                     <p>
                       <strong>Sei sempre tu a decidere:</strong> Vic può suggerirti attività o preparare bozze con i tuoi vicini, ma nessun evento o invito parte senza la tua conferma esplicita.
                     </p>
@@ -907,6 +1028,18 @@ export default function ProfiloPage() {
           </>
         )}
       </div>
+
+      <ConfirmDialog
+        open={revokeConfirmOpen}
+        title="Revocare subito l'accesso Caregiver?"
+        description="Il familiare non potrà più visualizzare alcuna attività o riepilogo. Potrai riattivare la condivisione solo con una nuova autorizzazione."
+        confirmLabel="Sì, revoca accesso"
+        cancelLabel="Torna indietro"
+        confirmVariant="danger"
+        busy={saving}
+        onConfirm={() => void handleRevokeCaregiver()}
+        onCancel={() => setRevokeConfirmOpen(false)}
+      />
     </SeniorShell>
   );
 }

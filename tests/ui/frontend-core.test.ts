@@ -8,7 +8,9 @@ import {
   InvitationsListResponseSchema,
   OrganizationPlanDTOSchema,
 } from "@/contracts";
+import { CaregiverSummaryDTOSchema } from "@/lib/caregiver-types";
 import {
+  buildDemoCaregiverSummary,
   buildDemoOrganizationPlan,
   DEMO_CONNECTIONS,
   DEMO_DAILY_QUESTION,
@@ -27,12 +29,12 @@ import {
   getTimeGreetingIt,
 } from "@/lib/format";
 
-describe("Frontend Core — Zod Mocks, Formatting, and Typed API Client", () => {
+describe("Frontend Core — Contracts, Strict API Client, and Caregiver ProtectedSections", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("validates all synthetic demo fixtures against frozen contracts", () => {
+  it("validates all synthetic preview fixtures against frozen contracts", () => {
     expect(() => GetSessionResponseSchema.parse(DEMO_SESSION)).not.toThrow();
     expect(() => GetProfileResponseSchema.parse(DEMO_PROFILE)).not.toThrow();
     expect(() =>
@@ -47,26 +49,24 @@ describe("Frontend Core — Zod Mocks, Formatting, and Typed API Client", () => 
     ).not.toThrow();
   });
 
-  it("produces contract-valid demo organization plans for activities, people, and neighbor drafts", () => {
-    const summaries = DEMO_EVENTS_DETAILED.map(toEventSummary);
-    const activitiesPlan = buildDemoOrganizationPlan(
-      "discover_activities",
-      summaries,
-    );
-    const peoplePlan = buildDemoOrganizationPlan("discover_people", summaries);
-    const neighborsPlan = buildDemoOrganizationPlan(
-      "organize_neighbors_activity",
-      summaries,
-    );
+  it("validates Caregiver ProtectedSection states (not_shared, insufficient_data, available) and 28-day indicator", () => {
+    const base = buildDemoCaregiverSummary();
+    expect(() => CaregiverSummaryDTOSchema.parse(base)).not.toThrow();
 
-    expect(() => OrganizationPlanDTOSchema.parse(activitiesPlan)).not.toThrow();
-    expect(() => OrganizationPlanDTOSchema.parse(peoplePlan)).not.toThrow();
-    expect(() => OrganizationPlanDTOSchema.parse(neighborsPlan)).not.toThrow();
-    expect(activitiesPlan.proposals.length).toBeGreaterThan(0);
-    expect(peoplePlan.proposals[0]?.proposalType).toBe("discoverable_person");
-    expect(neighborsPlan.proposals[0]?.proposalType).toBe(
-      "neighbor_activity_draft",
-    );
+    const mixedStates = CaregiverSummaryDTOSchema.parse({
+      ...base,
+      upcomingEvents: { status: "not_shared", reasonIt: "Disattivato" },
+      recordedSocialActivity: {
+        status: "insufficient_data",
+        reasonIt: "Meno di 7 giorni di cronologia",
+      },
+    });
+    expect(mixedStates.upcomingEvents.status).toBe("not_shared");
+    expect(mixedStates.recordedSocialActivity.status).toBe("insufficient_data");
+    if (base.recordedSocialActivity.status === "available") {
+      expect(base.recordedSocialActivity.data.referencePeriodDays).toBe(28);
+      expect(base.recordedSocialActivity.data.confirmedActivitiesCount).toBe(3);
+    }
   });
 
   it("formats Italian greetings, names, initials, and date tiles", () => {
@@ -85,46 +85,60 @@ describe("Frontend Core — Zod Mocks, Formatting, and Typed API Client", () => 
     expect(tile.dayMonth).toContain("DIC");
   });
 
-  it("propagates structured backend API errors and only falls back on 404 unavailable endpoints", async () => {
+  it("does NOT silently mock Planner, People, or Caregiver on HTTP 404 when NEXT_PUBLIC_USE_MOCKS=false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("Not Found", { status: 404 })),
+    );
+
+    await expect(
+      viciniApi.organize({
+        objective: {
+          objectiveType: "discover_activities",
+          preferredDayGroup: "any",
+          strictTimeConstraint: false,
+          maxSelections: 2,
+        },
+      }),
+    ).rejects.toMatchObject({
+      name: "ViciniApiError",
+      code: "ENDPOINT_UNAVAILABLE",
+      status: 404,
+    });
+
+    await expect(viciniApi.listDiscoverablePeople()).rejects.toMatchObject({
+      name: "ViciniApiError",
+      code: "ENDPOINT_UNAVAILABLE",
+      status: 404,
+    });
+
+    await expect(viciniApi.getCaregiverSummary("usr_maria")).rejects.toMatchObject({
+      name: "ViciniApiError",
+      code: "ENDPOINT_UNAVAILABLE",
+      status: 404,
+    });
+  });
+
+  it("preserves real server HTTP 200 deterministic_fallback plans and propagates structured errors", async () => {
+    const serverFallbackPlan = buildDemoOrganizationPlan(
+      "discover_activities",
+      DEMO_EVENTS_DETAILED.map(toEventSummary),
+    );
+    expect(() =>
+      OrganizationPlanDTOSchema.parse(serverFallbackPlan),
+    ).not.toThrow();
+
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            ok: false,
-            error: {
-              code: "EVENT_FULL",
-              messageIt: "Questo evento è al completo.",
-            },
-          }),
-          { status: 409, headers: { "Content-Type": "application/json" } },
-        ),
+        new Response(JSON.stringify({ ok: true, data: serverFallbackPlan }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
       ),
     );
 
-    await expect(viciniApi.joinEvent("evt_1")).rejects.toMatchObject({
-      name: "ViciniApiError",
-      code: "EVENT_FULL",
-      status: 409,
-    });
-
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce(new Response("Not Found", { status: 404 }))
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              ok: true,
-              data: getDemoEventList(),
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          ),
-        ),
-    );
-
-    const planRes = await viciniApi.organize({
+    const liveRes = await viciniApi.organize({
       objective: {
         objectiveType: "discover_activities",
         preferredDayGroup: "any",
@@ -132,8 +146,30 @@ describe("Frontend Core — Zod Mocks, Formatting, and Typed API Client", () => 
         maxSelections: 2,
       },
     });
-    expect(planRes.isDemoFallback).toBe(true);
-    expect(planRes.data.proposals.length).toBeGreaterThan(0);
+    expect(liveRes.isDemoFallback).toBe(false);
+    expect(liveRes.data.decisionSource).toBe("deterministic_fallback");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            ok: false,
+            error: {
+              code: "CAREGIVER_PERMISSION_REVOKED",
+              messageIt: "Accesso revocato.",
+            },
+          }),
+          { status: 403, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+
+    await expect(viciniApi.getCaregiverSummary("usr_maria")).rejects.toMatchObject({
+      name: "ViciniApiError",
+      code: "CAREGIVER_PERMISSION_REVOKED",
+      status: 403,
+    });
 
     expect(new ViciniApiError("Errore", 400, "VALIDATION_ERROR").code).toBe(
       "VALIDATION_ERROR",

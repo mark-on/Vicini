@@ -97,12 +97,12 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
         ) : null}
       </header>
 
-      {/* Live Toast Notification */}
+      {/* Live Toast Notification (anchored above bottom nav so it never overlaps the header or H1) */}
       {toast ? (
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-20 left-1/2 z-[1100] w-[calc(100%-2rem)] max-w-md -translate-x-1/2"
+          className="fixed bottom-24 left-1/2 z-[1100] w-[calc(100%-2rem)] max-w-md -translate-x-1/2"
         >
           <div
             className={`flex items-center justify-between gap-3 rounded-2xl border-2 px-4 py-3 shadow-lg text-[17px] font-bold ${

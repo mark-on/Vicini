@@ -8,19 +8,8 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import type {
-  DemoPersonaSummaryDTO,
-  SessionUserDTO,
-} from "@/contracts";
+import type { DemoPersonaSummaryDTO, SessionUserDTO } from "@/contracts";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
-import {
-  readCaregiverConsent,
-  readCaregiverNotifications,
-  subscribeCaregiverState,
-  writeCaregiverConsent,
-  type CaregiverConsentScopes,
-  type CaregiverNotificationItem,
-} from "@/lib/caregiver-consent";
 
 export interface AppCounts {
   connectionsCount: number;
@@ -42,13 +31,9 @@ interface AppContextValue {
   loadingSession: boolean;
   sessionError: string | null;
   counts: AppCounts;
-  caregiverConsent: CaregiverConsentScopes;
-  caregiverUnreadCount: number;
-  caregiverNotifications: CaregiverNotificationItem[];
   switchPersona: (userId: string) => Promise<void>;
   refreshCounts: () => Promise<void>;
   refreshSession: () => Promise<void>;
-  updateCaregiverConsent: (next: CaregiverConsentScopes) => void;
   showToast: (text: string, tone?: ToastMessage["tone"]) => void;
   toast: ToastMessage | null;
   clearToast: () => void;
@@ -68,12 +53,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     upcomingEventsCount: 0,
     pendingInvitationsCount: 0,
   });
-  const [caregiverConsent, setCaregiverConsent] = useState<CaregiverConsentScopes>(
-    () => readCaregiverConsent(),
-  );
-  const [caregiverNotifications, setCaregiverNotifications] = useState<
-    CaregiverNotificationItem[]
-  >(() => readCaregiverNotifications());
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const showToast = useCallback(
@@ -90,13 +69,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const timer = window.setTimeout(() => setToast(null), 4800);
     return () => window.clearTimeout(timer);
   }, [toast]);
-
-  useEffect(() => {
-    return subscribeCaregiverState(() => {
-      setCaregiverConsent(readCaregiverConsent());
-      setCaregiverNotifications(readCaregiverNotifications());
-    });
-  }, []);
 
   const refreshCounts = useCallback(async () => {
     try {
@@ -191,26 +163,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [refreshCounts, showToast],
   );
 
-  const updateCaregiverConsent = useCallback(
-    (next: CaregiverConsentScopes) => {
-      setCaregiverConsent(next);
-      writeCaregiverConsent(next);
-    },
-    [],
-  );
-
-  const caregiverUnreadCount = useMemo(() => {
-    if (
-      !caregiverConsent.caregiverAccessEnabled ||
-      !caregiverConsent.shareActivityNotifications
-    ) {
-      return 0;
-    }
-    return caregiverNotifications.filter(
-      (n) => !n.read && caregiverConsent[n.requiresScope],
-    ).length;
-  }, [caregiverConsent, caregiverNotifications]);
-
   const value = useMemo<AppContextValue>(
     () => ({
       sessionUser,
@@ -220,13 +172,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loadingSession,
       sessionError,
       counts,
-      caregiverConsent,
-      caregiverUnreadCount,
-      caregiverNotifications,
       switchPersona,
       refreshCounts,
       refreshSession,
-      updateCaregiverConsent,
       showToast,
       toast,
       clearToast,
@@ -239,13 +187,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loadingSession,
       sessionError,
       counts,
-      caregiverConsent,
-      caregiverUnreadCount,
-      caregiverNotifications,
       switchPersona,
       refreshCounts,
       refreshSession,
-      updateCaregiverConsent,
       showToast,
       toast,
       clearToast,

@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Compass,
   Map as MapIcon,
+  ShieldCheck,
   Sparkles,
   UserPlus,
   Users,
@@ -30,31 +32,69 @@ import {
 import { DiscoverMapSection } from "@/components/map/DiscoverMapSection";
 import { EventCard } from "@/components/events/EventCard";
 import { EventDetailModal } from "@/components/events/EventDetailModal";
-import { DEMO_DISCOVERABLE_PEOPLE } from "@/mocks/demo-data";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
 import { getInterestLabel, getNeighborhoodLabel } from "@/lib/format";
 
 type ScopriTab = "attivita" | "persone" | "mappa";
+type PeopleFetchState =
+  | { status: "loading" }
+  | { status: "ready"; people: DiscoverablePersonDTO[]; isDemoMock: boolean }
+  | { status: "unavailable" }
+  | { status: "error"; message: string };
 
 export default function ScopriPage() {
-  const { sessionUser, loadingSession, refreshCounts, showToast } = useApp();
+  const { sessionUser, loadingSession, counts, refreshCounts, showToast } =
+    useApp();
   const [activeTab, setActiveTab] = useState<ScopriTab>("attivita");
   const [events, setEvents] = useState<EventSummaryDTO[]>([]);
-  const [categoryFilter, setCategoryFilter] = useState<InterestTag | "all">("all");
-  const [neighborhoodFilter, setNeighborhoodFilter] = useState<Neighborhood | "all">("all");
-  const [userInterests, setUserInterests] = useState<InterestTag[]>([]);
-  const [connectedOrPendingIds, setConnectedOrPendingIds] = useState<Set<string>>(
-    new Set(),
+  const [categoryFilter, setCategoryFilter] = useState<InterestTag | "all">(
+    "all",
   );
+  const [neighborhoodFilter, setNeighborhoodFilter] = useState<
+    Neighborhood | "all"
+  >("all");
+  const [userInterests, setUserInterests] = useState<InterestTag[]>([]);
+  const [connectedOrPendingIds, setConnectedOrPendingIds] = useState<
+    Set<string>
+  >(new Set());
+  const [peopleState, setPeopleState] = useState<PeopleFetchState>({
+    status: "loading",
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
   const [busyPersonId, setBusyPersonId] = useState<string | null>(null);
   const [inspectEventId, setInspectEventId] = useState<string | null>(null);
   const [leaveTarget, setLeaveTarget] = useState<EventSummaryDTO | null>(null);
-  const [connectTarget, setConnectTarget] = useState<DiscoverablePersonDTO | null>(
-    null,
-  );
+  const [connectTarget, setConnectTarget] =
+    useState<DiscoverablePersonDTO | null>(null);
+
+  const loadDiscoverablePeople = useCallback(async () => {
+    setPeopleState({ status: "loading" });
+    try {
+      const res = await viciniApi.listDiscoverablePeople();
+      setPeopleState({
+        status: "ready",
+        people: res.data.people,
+        isDemoMock: res.isDemoFallback,
+      });
+    } catch (err) {
+      if (
+        err instanceof ViciniApiError &&
+        (err.code === "ENDPOINT_UNAVAILABLE" || err.status === 404)
+      ) {
+        setPeopleState({ status: "unavailable" });
+        return;
+      }
+      setPeopleState({
+        status: "error",
+        message:
+          err instanceof ViciniApiError
+            ? err.message
+            : "Impossibile caricare l'elenco delle persone scopribili.",
+      });
+    }
+  }, []);
 
   const loadScopri = useCallback(async () => {
     if (!sessionUser) return;
@@ -83,6 +123,7 @@ export default function ScopriPage() {
         ids.add(c.otherUserId);
       }
       setConnectedOrPendingIds(ids);
+      await loadDiscoverablePeople();
     } catch (err) {
       setError(
         err instanceof ViciniApiError
@@ -92,7 +133,7 @@ export default function ScopriPage() {
     } finally {
       setLoading(false);
     }
-  }, [sessionUser, categoryFilter, neighborhoodFilter]);
+  }, [sessionUser, categoryFilter, neighborhoodFilter, loadDiscoverablePeople]);
 
   useEffect(() => {
     if (loadingSession || !sessionUser) return;
@@ -116,10 +157,11 @@ export default function ScopriPage() {
   }, [events, userInterests]);
 
   const availablePeople = useMemo(() => {
-    return DEMO_DISCOVERABLE_PEOPLE.filter(
+    if (peopleState.status !== "ready") return [];
+    return peopleState.people.filter(
       (p) => !connectedOrPendingIds.has(p.userId),
     );
-  }, [connectedOrPendingIds]);
+  }, [peopleState, connectedOrPendingIds]);
 
   async function handleJoin(event: EventSummaryDTO) {
     setBusyEventId(event.id);
@@ -220,11 +262,17 @@ export default function ScopriPage() {
           ]}
         />
 
-        {error ? <ErrorBanner message={error} onRetry={() => void loadScopri()} /> : null}
+        {error ? (
+          <ErrorBanner message={error} onRetry={() => void loadScopri()} />
+        ) : null}
 
-        {/* Category filter for Attività / Mappa */}
+        {/* Category filter for Attività / Mappa (clean no-scrollbar strip) */}
         {activeTab !== "persone" ? (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <div
+            role="group"
+            aria-label="Filtra per categoria"
+            className="vicini-no-scrollbar flex items-center gap-2 overflow-x-auto pb-1"
+          >
             <button
               type="button"
               onClick={() => setCategoryFilter("all")}
@@ -270,7 +318,6 @@ export default function ScopriPage() {
           />
         ) : activeTab === "attivita" ? (
           <div className="space-y-6">
-            {/* Compact Interactive Map + List Switch right in Attività */}
             <DiscoverMapSection
               events={events}
               initialNeighborhood={neighborhoodFilter}
@@ -282,7 +329,6 @@ export default function ScopriPage() {
               onLeaveEvent={(evt) => setLeaveTarget(evt)}
             />
 
-            {/* Personalized Recommendations & New Hobbies */}
             <section aria-label="Consigliati per te" className="space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-[23px] font-extrabold text-[#0F172A]">
@@ -322,24 +368,66 @@ export default function ScopriPage() {
             </section>
           </div>
         ) : (
-          /* Persone tab: Friendship opportunities */
-          <section aria-label="Persone da conoscere nel quartiere" className="space-y-4">
+          /* Persone tab: strictly server-authorized, LLM-independent manual discovery */
+          <section
+            aria-label="Persone da conoscere nel quartiere"
+            className="space-y-4"
+          >
             <Card tone="sky">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-[21px] font-extrabold text-[#0F172A]">
                   Persone affini vicino a te
                 </h2>
-                <DemoLabel text="Elenco scopribili demo" />
+                {peopleState.status === "ready" && peopleState.isDemoMock ? (
+                  <DemoLabel text="Preview mock locale" />
+                ) : (
+                  <Badge tone="sage">
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    Solo profili con consenso
+                  </Badge>
+                )}
               </div>
               <p className="mt-1.5 text-[17px] text-[#1E3A8A]">
-                Mostriamo solo chi ha attivato esplicitamente il consenso per farsi conoscere nel quartiere.
+                Mostriamo esclusivamente persone autorizzate dal server che hanno attivato il consenso per farsi conoscere nel quartiere.
               </p>
             </Card>
 
-            {availablePeople.length === 0 ? (
+            {peopleState.status === "loading" ? (
+              <LoadingCard label="Caricamento persone scopribili..." />
+            ) : peopleState.status === "error" ? (
+              <ErrorBanner
+                message={peopleState.message}
+                onRetry={() => void loadDiscoverablePeople()}
+              />
+            ) : peopleState.status === "unavailable" ? (
+              <Card tone="white" className="space-y-4">
+                <h3 className="text-[21px] font-extrabold text-[#0F172A]">
+                  Elenco manuale persone in attesa di attivazione sul server
+                </h3>
+                <p className="text-[18px] leading-relaxed text-[#292524]">
+                  Per garantire il rispetto del consenso di visibilità senza mostrare profili inventati né usare l&apos;AI durante la navigazione manuale, questa sezione richiede l&apos;endpoint server <code>GET /api/people/discoverable</code>.
+                </p>
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <Link
+                    href="/profilo#conoscenze"
+                    className="inline-flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-[#1B5E4A] bg-[#E6F6EC] px-4 py-2.5 text-[17px] font-bold text-[#14532D] hover:bg-[#D5EEDF]"
+                  >
+                    <Users className="h-5 w-5" aria-hidden="true" />
+                    Le mie conoscenze ({counts.connectionsCount})
+                  </Link>
+                  <Link
+                    href="/vic"
+                    className="inline-flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-[#C4B5FD] bg-[#EFEAFE] px-4 py-2.5 text-[17px] font-bold text-[#2E1065] hover:bg-[#E2D8FC]"
+                  >
+                    <Sparkles className="h-5 w-5" aria-hidden="true" />
+                    Scopri persone con Vic
+                  </Link>
+                </div>
+              </Card>
+            ) : availablePeople.length === 0 ? (
               <Card tone="white">
                 <p className="text-[18px] text-[#292524]">
-                  Hai già inviato una richiesta o sei già in contatto con tutte le persone scopribili di questa demo.
+                  Al momento non ci sono nuove persone scopribili con consenso attivo nel tuo quartiere.
                 </p>
               </Card>
             ) : (
@@ -358,15 +446,19 @@ export default function ScopriPage() {
                     <Badge tone="sage">Scopribile</Badge>
                   </div>
 
-                  <p className="text-[18px] text-[#292524]">{person.bioIt}</p>
+                  {person.bioIt ? (
+                    <p className="text-[18px] text-[#292524]">{person.bioIt}</p>
+                  ) : null}
 
-                  <div className="flex flex-wrap gap-2">
-                    {person.sharedInterests.map((tag) => (
-                      <Badge key={tag} tone="lavender">
-                        {getInterestLabel(tag)}
-                      </Badge>
-                    ))}
-                  </div>
+                  {person.sharedInterests.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {person.sharedInterests.map((tag) => (
+                        <Badge key={tag} tone="lavender">
+                          {getInterestLabel(tag)}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : null}
 
                   <Button
                     variant="primary"

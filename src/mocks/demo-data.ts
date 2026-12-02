@@ -24,6 +24,12 @@ import {
   type ObjectiveType,
   type OrganizationPlanDTO,
 } from "@/contracts";
+import {
+  CaregiverPermissionGrantsSchema,
+  CaregiverSummaryDTOSchema,
+  type CaregiverPermissionGrants,
+  type CaregiverSummaryDTO,
+} from "@/lib/caregiver-types";
 
 function futureIso(daysAhead: number, hour: number, minute = 0): string {
   const d = new Date();
@@ -507,5 +513,125 @@ export function buildDemoOrganizationPlan(
       ],
       event: evt,
     })),
+  });
+}
+
+
+/**
+ * Used ONLY when NEXT_PUBLIC_USE_MOCKS=true for offline UI preview.
+ * Demonstrates server-enforced ProtectedSection states and the approved
+ * 28-day recorded social activity indicator (no 0-100 sociality score).
+ */
+export function buildDemoCaregiverSummary(): CaregiverSummaryDTO {
+  const upcoming = DEMO_EVENTS_DETAILED.filter(
+    (e) =>
+      (e.viewerStatus === "joined" || e.viewerStatus === "organizer") &&
+      Date.parse(e.startsAt) > Date.now(),
+  ).map(toEventSummary);
+  const past = DEMO_EVENTS_DETAILED.filter(
+    (e) => Date.parse(e.startsAt) <= Date.now(),
+  ).map(toEventSummary);
+
+  return CaregiverSummaryDTOSchema.parse({
+    relationshipId: "rel_cg_luca_maria_demo",
+    caregiverDisplayName: "Luca",
+    seniorUserId: "usr_maria",
+    seniorDisplayName: "Maria Rossi",
+    seniorAgeRange: "70-79",
+    nonClinicalDisclaimerIt:
+      "Le informazioni mostrate riflettono esclusivamente le autorizzazioni attive e le attività registrate su Vicini. Non costituiscono una valutazione clinica o del benessere psicologico.",
+    upcomingEvents: { status: "available", data: upcoming },
+    pastEvents: { status: "available", data: past },
+    connectionsCount: { status: "available", data: DEMO_CONNECTIONS.accepted.length },
+    interestsAndPreferences: {
+      status: "available",
+      data: {
+        interests: DEMO_PROFILE.explicitInterests,
+        socialActivityPace: DEMO_PROFILE.profile.socialActivityPace,
+        noveltyPreference: DEMO_PROFILE.profile.noveltyPreference,
+        requiresStepFreeAccess: DEMO_PROFILE.profile.requiresStepFreeAccess,
+        discoverable: DEMO_PROFILE.profile.discoverable,
+      },
+    },
+    recordedSocialActivity: {
+      status: "available",
+      data: {
+        level: "regular_recorded_activity",
+        labelIt: "Attività sociale registrata regolare",
+        confirmedActivitiesCount: 3,
+        referencePeriodDays: 28,
+        baselineDescriptionIt:
+          "Basato su 3 partecipazioni confermate su Vicini nel periodo di riferimento degli ultimi 28 giorni.",
+        nonClinicalDisclaimerIt:
+          "Indicatore descrittivo delle attività confermate nell'app; non misura salute mentale, umore o solitudine.",
+      },
+    },
+    syntheticSteps: {
+      status: "available",
+      data: {
+        dailySteps: 4582,
+        sourceKind: "synthetic_demo",
+        sourceLabelIt: "Fonte sintetica dimostrativa (nessun sensore fisico)",
+      },
+    },
+    syntheticLocation: {
+      status: "available",
+      data: {
+        neighborhood: "porta_venezia",
+        approximateAreaLabelIt: "Zona indicativa: Porta Venezia",
+        sourceKind: "synthetic_demo",
+        sourceLabelIt: "Posizione approssimativa sintetica (nessun GPS reale)",
+      },
+    },
+    notifications: {
+      status: "available",
+      data: [
+        {
+          id: "cg_notif_1",
+          kind: "activity_joined",
+          titleIt: "Partecipazione confermata a un'attività",
+          bodyIt: "Maria partecipa a Caffè in compagnia in Porta Venezia.",
+          createdAt: pastIso(0, 9),
+          read: false,
+          sourceKind: "recorded_activity",
+        },
+        {
+          id: "cg_notif_2",
+          kind: "new_connection",
+          titleIt: "Aggiornamento conoscenze autorizzate",
+          bodyIt: "Maria mantiene attive 2 conoscenze nel quartiere.",
+          createdAt: pastIso(1, 16),
+          read: true,
+          sourceKind: "synthetic_demo",
+        },
+        {
+          id: "cg_notif_3",
+          kind: "vic_suggestion",
+          titleIt: "Spunto di Vic (non vincolante)",
+          bodyIt:
+            "Un piccolo laboratorio creativo di quartiere potrebbe essere affine agli interessi condivisi.",
+          createdAt: pastIso(1, 11),
+          read: true,
+          sourceKind: "synthetic_demo",
+        },
+      ],
+    },
+  });
+}
+
+export function buildDemoCaregiverPermissions(): CaregiverPermissionGrants {
+  return CaregiverPermissionGrantsSchema.parse({
+    relationshipId: "rel_cg_luca_maria_demo",
+    caregiverDisplayName: "Luca",
+    status: "active",
+    scopes: {
+      upcomingEvents: true,
+      connectionsCount: true,
+      interestsAndPreferences: true,
+      recordedSocialActivity: true,
+      syntheticSteps: true,
+      syntheticLocation: true,
+      notifications: true,
+    },
   });
 }

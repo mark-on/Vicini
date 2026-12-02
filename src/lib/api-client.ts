@@ -44,9 +44,21 @@ import {
 } from "@/contracts";
 import type { ZodType } from "zod";
 import {
+  CaregiverPermissionGrantsSchema,
+  CaregiverSummaryDTOSchema,
+  DiscoverablePeopleListResponseSchema,
+  type CaregiverPermissionGrants,
+  type CaregiverSummaryDTO,
+  type DiscoverablePeopleListResponse,
+  type UpdateCaregiverPermissionsRequest,
+} from "@/lib/caregiver-types";
+import {
+  buildDemoCaregiverPermissions,
+  buildDemoCaregiverSummary,
   buildDemoOrganizationPlan,
   DEMO_CONNECTIONS,
   DEMO_DAILY_QUESTION,
+  DEMO_DISCOVERABLE_PEOPLE,
   DEMO_EVENTS_DETAILED,
   DEMO_INVITATIONS,
   DEMO_PROFILE,
@@ -79,7 +91,9 @@ export interface ApiResult<T> {
   isDemoFallback: boolean;
 }
 
-const USE_MOCKS_ENV = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
+export function isExplicitMockMode(): boolean {
+  return process.env.NEXT_PUBLIC_USE_MOCKS === "true";
+}
 
 async function requestJson<T>(
   url: string,
@@ -110,7 +124,7 @@ async function requestJson<T>(
   } catch {
     if (response.status === 404) {
       throw new ViciniApiError(
-        "Funzione non ancora attiva sul server.",
+        "Questo servizio non è ancora attivo sul server.",
         404,
         "ENDPOINT_UNAVAILABLE",
       );
@@ -137,9 +151,13 @@ async function requestJson<T>(
     const err =
       envelope && "error" in envelope && envelope.error ? envelope.error : undefined;
     throw new ViciniApiError(
-      err?.messageIt ?? "Si è verificato un problema imprevisto. Riprova.",
+      err?.messageIt ??
+        (response.status === 404
+          ? "Questo servizio non è ancora attivo sul server."
+          : "Si è verificato un problema imprevisto. Riprova."),
       response.status,
-      err?.code ?? (response.status === 404 ? "ENDPOINT_UNAVAILABLE" : "INTERNAL_ERROR"),
+      err?.code ??
+        (response.status === 404 ? "ENDPOINT_UNAVAILABLE" : "INTERNAL_ERROR"),
       err?.fieldErrors,
     );
   }
@@ -153,14 +171,6 @@ async function requestJson<T>(
     );
   }
   return parsed.data;
-}
-
-function shouldFallbackToDemo(error: unknown): boolean {
-  if (USE_MOCKS_ENV) return true;
-  if (error instanceof ViciniApiError) {
-    return error.code === "ENDPOINT_UNAVAILABLE" || error.status === 404;
-  }
-  return false;
 }
 
 export interface EventQueryParams {
@@ -177,22 +187,15 @@ export interface EventQueryParams {
 
 export const viciniApi = {
   async getSession(): Promise<ApiResult<GetSessionResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       return { data: DEMO_SESSION, isDemoFallback: true };
     }
-    try {
-      const data = await requestJson("/api/session", GetSessionResponseSchema);
-      return { data, isDemoFallback: false };
-    } catch (error) {
-      if (shouldFallbackToDemo(error)) {
-        return { data: DEMO_SESSION, isDemoFallback: true };
-      }
-      throw error;
-    }
+    const data = await requestJson("/api/session", GetSessionResponseSchema);
+    return { data, isDemoFallback: false };
   },
 
   async switchSession(userId: string): Promise<ApiResult<SwitchSessionResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       const persona =
         DEMO_SESSION.demoPersonas.find((p) => p.userId === userId) ??
         DEMO_SESSION.demoPersonas[0]!;
@@ -217,24 +220,17 @@ export const viciniApi = {
   },
 
   async getProfile(): Promise<ApiResult<GetProfileResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       return { data: DEMO_PROFILE, isDemoFallback: true };
     }
-    try {
-      const data = await requestJson("/api/users/me/profile", GetProfileResponseSchema);
-      return { data, isDemoFallback: false };
-    } catch (error) {
-      if (shouldFallbackToDemo(error)) {
-        return { data: DEMO_PROFILE, isDemoFallback: true };
-      }
-      throw error;
-    }
+    const data = await requestJson("/api/users/me/profile", GetProfileResponseSchema);
+    return { data, isDemoFallback: false };
   },
 
   async updateProfile(
     patch: UpdateProfileRequest,
   ): Promise<ApiResult<GetProfileResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       const next: GetProfileResponse = {
         ...DEMO_PROFILE,
         profile: {
@@ -273,12 +269,11 @@ export const viciniApi = {
   async overrideInterest(
     payload: InterestOverrideRequest,
   ): Promise<ApiResult<InterestOverrideResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       return {
         data: {
           explicitInterests: DEMO_PROFILE.explicitInterests,
-          suppressedTags:
-            payload.action === "suppress" ? [payload.tag] : [],
+          suppressedTags: payload.action === "suppress" ? [payload.tag] : [],
           effectiveWeights: DEMO_PROFILE.effectiveWeights,
         },
         isDemoFallback: true,
@@ -296,27 +291,20 @@ export const viciniApi = {
   },
 
   async getDailyQuestionToday(): Promise<ApiResult<DailyQuestionTodayResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       return { data: DEMO_DAILY_QUESTION, isDemoFallback: true };
     }
-    try {
-      const data = await requestJson(
-        "/api/daily-question/today",
-        DailyQuestionTodayResponseSchema,
-      );
-      return { data, isDemoFallback: false };
-    } catch (error) {
-      if (shouldFallbackToDemo(error)) {
-        return { data: DEMO_DAILY_QUESTION, isDemoFallback: true };
-      }
-      throw error;
-    }
+    const data = await requestJson(
+      "/api/daily-question/today",
+      DailyQuestionTodayResponseSchema,
+    );
+    return { data, isDemoFallback: false };
   },
 
   async answerDailyQuestion(
     payload: DailyQuestionAnswerRequest,
   ): Promise<ApiResult<DailyQuestionAnswerResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       const chosen = DEMO_DAILY_QUESTION.question?.options.find(
         (o) => o.optionId === payload.selectedOptionId,
       );
@@ -347,7 +335,7 @@ export const viciniApi = {
   async listEvents(
     params: EventQueryParams = {},
   ): Promise<ApiResult<EventListResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       const base = getDemoEventList();
       const filtered = base.events.filter((e) => {
         if (params.category && e.categoryTag !== params.category) return false;
@@ -393,37 +381,21 @@ export const viciniApi = {
     const queryStr = qs.toString();
     const url = queryStr ? `/api/events?${queryStr}` : "/api/events";
 
-    try {
-      const data = await requestJson(url, EventListResponseSchema);
-      return { data, isDemoFallback: false };
-    } catch (error) {
-      if (shouldFallbackToDemo(error)) {
-        return { data: getDemoEventList(), isDemoFallback: true };
-      }
-      throw error;
-    }
+    const data = await requestJson(url, EventListResponseSchema);
+    return { data, isDemoFallback: false };
   },
 
   async getEventDetail(id: string): Promise<ApiResult<EventDetailResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       const found =
         DEMO_EVENTS_DETAILED.find((e) => e.id === id) ?? DEMO_EVENTS_DETAILED[0]!;
       return { data: { event: found }, isDemoFallback: true };
     }
-    try {
-      const data = await requestJson(
-        `/api/events/${encodeURIComponent(id)}`,
-        EventDetailResponseSchema,
-      );
-      return { data, isDemoFallback: false };
-    } catch (error) {
-      if (shouldFallbackToDemo(error)) {
-        const found =
-          DEMO_EVENTS_DETAILED.find((e) => e.id === id) ?? DEMO_EVENTS_DETAILED[0]!;
-        return { data: { event: found }, isDemoFallback: true };
-      }
-      throw error;
-    }
+    const data = await requestJson(
+      `/api/events/${encodeURIComponent(id)}`,
+      EventDetailResponseSchema,
+    );
+    return { data, isDemoFallback: false };
   },
 
   async createEvent(
@@ -437,7 +409,7 @@ export const viciniApi = {
   },
 
   async joinEvent(eventId: string): Promise<ApiResult<EventParticipationResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       const evt = DEMO_EVENTS_DETAILED.find((e) => e.id === eventId);
       return {
         data: {
@@ -458,7 +430,7 @@ export const viciniApi = {
   },
 
   async leaveEvent(eventId: string): Promise<ApiResult<EventParticipationResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       const evt = DEMO_EVENTS_DETAILED.find((e) => e.id === eventId);
       return {
         data: {
@@ -481,21 +453,14 @@ export const viciniApi = {
   async listInvitations(
     direction: InvitationDirection = "received",
   ): Promise<ApiResult<InvitationsListResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       return { data: DEMO_INVITATIONS, isDemoFallback: true };
     }
-    try {
-      const data = await requestJson(
-        `/api/invitations?direction=${encodeURIComponent(direction)}`,
-        InvitationsListResponseSchema,
-      );
-      return { data, isDemoFallback: false };
-    } catch (error) {
-      if (shouldFallbackToDemo(error)) {
-        return { data: DEMO_INVITATIONS, isDemoFallback: true };
-      }
-      throw error;
-    }
+    const data = await requestJson(
+      `/api/invitations?direction=${encodeURIComponent(direction)}`,
+      InvitationsListResponseSchema,
+    );
+    return { data, isDemoFallback: false };
   },
 
   async respondInvitation(
@@ -514,21 +479,34 @@ export const viciniApi = {
   },
 
   async listConnections(): Promise<ApiResult<ConnectionsListResponse>> {
-    if (USE_MOCKS_ENV) {
+    if (isExplicitMockMode()) {
       return { data: DEMO_CONNECTIONS, isDemoFallback: true };
     }
-    try {
-      const data = await requestJson(
-        "/api/connections",
-        ConnectionsListResponseSchema,
-      );
-      return { data, isDemoFallback: false };
-    } catch (error) {
-      if (shouldFallbackToDemo(error)) {
-        return { data: DEMO_CONNECTIONS, isDemoFallback: true };
-      }
-      throw error;
+    const data = await requestJson(
+      "/api/connections",
+      ConnectionsListResponseSchema,
+    );
+    return { data, isDemoFallback: false };
+  },
+
+  /**
+   * Manual, LLM-independent discoverable people endpoint (consent-filtered server-side).
+   * Never fabricates profiles when NEXT_PUBLIC_USE_MOCKS=false.
+   */
+  async listDiscoverablePeople(): Promise<
+    ApiResult<DiscoverablePeopleListResponse>
+  > {
+    if (isExplicitMockMode()) {
+      return {
+        data: { people: DEMO_DISCOVERABLE_PEOPLE },
+        isDemoFallback: true,
+      };
     }
+    const data = await requestJson(
+      "/api/people/discoverable",
+      DiscoverablePeopleListResponseSchema,
+    );
+    return { data, isDemoFallback: false };
   },
 
   async requestConnection(
@@ -561,53 +539,37 @@ export const viciniApi = {
   },
 
   /**
-   * Calls the real Mode B Planner endpoint POST /api/planner/organize.
-   * Only falls back to a clearly-labeled Zod-validated demo plan when
-   * the endpoint returns 404 (not mounted yet before T2.2 integration)
-   * or when NEXT_PUBLIC_USE_MOCKS=true.
+   * Calls the live Mode B Planner endpoint POST /api/planner/organize.
+   * When NEXT_PUBLIC_USE_MOCKS=false, HTTP 404 or server errors are NEVER
+   * silently replaced with simulated proposals; real backend deterministic_fallback
+   * responses (HTTP 200) are preserved and rendered transparently.
    */
   async organize(
     payload: OrganizeRequestDTO,
   ): Promise<ApiResult<OrganizationPlanDTO>> {
-    if (!USE_MOCKS_ENV) {
-      try {
-        const data = await requestJson(
-          "/api/planner/organize",
-          OrganizationPlanDTOSchema,
-          {
-            method: "POST",
-            body: JSON.stringify(payload),
-          },
-        );
-        return { data, isDemoFallback: false };
-      } catch (error) {
-        if (!shouldFallbackToDemo(error)) {
-          throw error;
-        }
-      }
+    if (isExplicitMockMode()) {
+      return {
+        data: buildDemoOrganizationPlan(
+          payload.objective.objectiveType,
+          DEMO_EVENTS_DETAILED.map(toEventSummary),
+        ),
+        isDemoFallback: true,
+      };
     }
-
-    // Fetch live events if available so demo planner proposals align with real events!
-    let liveEvents = DEMO_EVENTS_DETAILED.map(toEventSummary);
-    try {
-      const evtRes = await this.listEvents({ scope: "upcoming" });
-      if (evtRes.data.events.length > 0) {
-        liveEvents = evtRes.data.events;
-      }
-    } catch {
-      // Keep synthetic events
-    }
-
-    return {
-      data: buildDemoOrganizationPlan(payload.objective.objectiveType, liveEvents),
-      isDemoFallback: true,
-    };
+    const data = await requestJson(
+      "/api/planner/organize",
+      OrganizationPlanDTOSchema,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+    return { data, isDemoFallback: false };
   },
 
   /**
    * Calls POST /api/planner/proposals/:proposalId/confirm.
-   * When the planner route is unavailable (404), callers may display a clear
-   * demo confirmation or execute the underlying real Mode A mutation explicitly.
+   * Never silently fakes confirmation when NEXT_PUBLIC_USE_MOCKS=false.
    */
   async confirmProposal(
     proposalId: string,
@@ -622,5 +584,77 @@ export const viciniApi = {
       },
     );
     return { data, isDemoFallback: false };
+  },
+
+  /**
+   * Server-authorized Caregiver Summary (P1).
+   * Enforces granular grants and ProtectedSection states server-side; never
+   * falls back to senior endpoints or localStorage when NEXT_PUBLIC_USE_MOCKS=false.
+   */
+  async getCaregiverSummary(
+    seniorId: string,
+  ): Promise<ApiResult<CaregiverSummaryDTO>> {
+    if (isExplicitMockMode()) {
+      return {
+        data: buildDemoCaregiverSummary(),
+        isDemoFallback: true,
+      };
+    }
+    const data = await requestJson(
+      `/api/caregiver/summary/${encodeURIComponent(seniorId)}`,
+      CaregiverSummaryDTOSchema,
+    );
+    return { data, isDemoFallback: false };
+  },
+
+  async getCaregiverPermissions(): Promise<ApiResult<CaregiverPermissionGrants>> {
+    if (isExplicitMockMode()) {
+      return {
+        data: buildDemoCaregiverPermissions(),
+        isDemoFallback: true,
+      };
+    }
+    const data = await requestJson(
+      "/api/caregiver/permissions",
+      CaregiverPermissionGrantsSchema,
+    );
+    return { data, isDemoFallback: false };
+  },
+
+  async updateCaregiverPermissions(
+    payload: UpdateCaregiverPermissionsRequest,
+  ): Promise<ApiResult<CaregiverPermissionGrants>> {
+    if (isExplicitMockMode()) {
+      return {
+        data: {
+          ...buildDemoCaregiverPermissions(),
+          scopes: payload.scopes,
+        },
+        isDemoFallback: true,
+      };
+    }
+    const data = await requestJson(
+      "/api/caregiver/permissions",
+      CaregiverPermissionGrantsSchema,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    );
+    return { data, isDemoFallback: false };
+  },
+
+  async revokeCaregiverRelationship(
+    relationshipId: string,
+  ): Promise<ApiResult<{ revoked: true }>> {
+    if (isExplicitMockMode()) {
+      return { data: { revoked: true }, isDemoFallback: true };
+    }
+    await requestJson(
+      `/api/caregiver/relationships/${encodeURIComponent(relationshipId)}`,
+      CaregiverPermissionGrantsSchema,
+      { method: "DELETE" },
+    );
+    return { data: { revoked: true }, isDemoFallback: false };
   },
 };

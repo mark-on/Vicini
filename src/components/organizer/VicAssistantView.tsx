@@ -298,29 +298,8 @@ export function VicAssistantView() {
           summaryText = `Evento "${res.data.createdEvent.event.title}" creato e ${res.data.invitations.length} inviti inviati ai tuoi vicini (liberi di accettare).`;
         }
       } else {
-        // Real Mode A execution when planner HTTP endpoint (T2.2) is not mounted yet
-        if (pendingConfirm.proposalType === "existing_event") {
-          await viciniApi.joinEvent(pendingConfirm.event.id);
-          summaryText = `Ti sei iscritto a "${pendingConfirm.event.title}"! Trovi l'appuntamento in Eventi.`;
-        } else if (pendingConfirm.proposalType === "discoverable_person") {
-          await viciniApi.requestConnection(pendingConfirm.person.userId);
-          summaryText = `Richiesta di conoscenza inviata a ${pendingConfirm.person.displayName}.`;
-        } else if (pendingConfirm.proposalType === "neighbor_activity_draft") {
-          const draft = pendingConfirm.activityDraft;
-          await viciniApi.createEvent({
-            title: draft.title,
-            description: draft.description,
-            categoryTag: draft.categoryTag,
-            secondaryTags: [],
-            venueId: draft.venueId,
-            startsAt: draft.startsAt,
-            endsAt: draft.endsAt,
-            maxParticipants: draft.maxParticipants,
-            accessibilityTags: draft.accessibilityTags,
-            inviteConnectionIds: draft.suggestedParticipants.map((p) => p.userId),
-          });
-          summaryText = `Evento "${draft.title}" creato e inviti inviati ai vicini selezionati!`;
-        }
+        // Explicit NEXT_PUBLIC_USE_MOCKS=true local preview mode only
+        summaryText = "Conferma simulata in modalità preview locale (NEXT_PUBLIC_USE_MOCKS=true).";
       }
 
       setConfirmedIds((prev) => ({
