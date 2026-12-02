@@ -39,16 +39,20 @@ export function CaregiverShell({
       </a>
 
       <header className="sticky top-0 z-40 border-b border-[#DFDAF6] bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-2xl items-center justify-between gap-2 px-4 py-3">
-          <Link href="/caregiver" aria-label="Vicini Area Caregiver">
+        <div className="mx-auto flex max-w-2xl items-center justify-between gap-1.5 min-[380px]:gap-2 px-2.5 min-[380px]:px-4 py-2.5 min-[380px]:py-3">
+          <Link
+            href="/caregiver"
+            aria-label="Vicini Area Caregiver"
+            className="min-w-0 shrink-1"
+          >
             <ViciniLogo compact subtitle="Area Caregiver" />
           </Link>
 
           <Link
             href="/home"
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border-2 border-[#1B5E4A] bg-[#E6F6EC] px-4 py-2 text-[16px] font-bold text-[#14532D] hover:bg-[#D5EEDF]"
+            className="inline-flex min-h-[48px] shrink-0 items-center gap-1.5 min-[380px]:gap-2 rounded-2xl border-2 border-[#1B5E4A] bg-[#E6F6EC] px-2.5 min-[380px]:px-4 py-2 text-[14px] min-[380px]:text-[16px] font-bold text-[#14532D] hover:bg-[#D5EEDF]"
           >
-            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+            <ArrowLeft className="h-4 w-4 min-[380px]:h-5 min-[380px]:w-5 shrink-0" aria-hidden="true" />
             <span>App Senior</span>
           </Link>
         </div>
@@ -75,7 +79,7 @@ export function CaregiverShell({
 
       <main
         id="caregiver-main"
-        className="mx-auto w-full max-w-2xl flex-1 px-4 pt-5 pb-28"
+        className="mx-auto w-full min-w-0 max-w-2xl flex-1 px-3 min-[380px]:px-4 pt-5 pb-28"
       >
         {children}
       </main>
@@ -84,7 +88,7 @@ export function CaregiverShell({
         aria-label="Navigazione Area Caregiver"
         className="fixed bottom-0 left-0 right-0 z-50 border-t border-[#E2DED4] bg-white shadow-[0_-4px_20px_rgba(15,23,42,0.08)]"
       >
-        <div className="mx-auto grid max-w-2xl grid-cols-4 gap-1 px-2 py-2">
+        <div className="mx-auto grid max-w-2xl grid-cols-4 gap-1 px-1 min-[380px]:px-2 py-2">
           {navItems.map((item) => {
             const active = pathname === item.href;
             const Icon = item.icon;
@@ -93,24 +97,26 @@ export function CaregiverShell({
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 rounded-2xl px-1 py-1.5 transition-colors ${
+                className={`relative flex min-h-[58px] min-w-0 flex-col items-center justify-center gap-1 rounded-2xl px-0.5 min-[380px]:px-1 py-1.5 transition-colors ${
                   active
                     ? "bg-[#DDF5D5] text-[#14532D] font-extrabold"
                     : "text-[#292524] hover:bg-[#F3F1EA] font-semibold"
                 }`}
               >
                 <span className="relative">
-                  <Icon className="h-6 w-6" aria-hidden="true" />
+                  <Icon className="h-5 w-5 min-[360px]:h-6 min-[360px]:w-6" aria-hidden="true" />
                   {item.badge && item.badge > 0 ? (
                     <span
                       aria-label={`${item.badge} notifiche non lette`}
-                      className="absolute -top-2 -right-3 inline-flex min-w-[22px] items-center justify-center rounded-full bg-[#B91C1C] px-1.5 py-0.5 text-[13px] font-extrabold text-white"
+                      className="absolute -top-2 -right-3 inline-flex min-w-[20px] items-center justify-center rounded-full bg-[#B91C1C] px-1 py-0.5 text-[12px] font-extrabold text-white"
                     >
                       {item.badge}
                     </span>
                   ) : null}
                 </span>
-                <span className="text-[15px] leading-none">{item.label}</span>
+                <span className="max-w-full truncate text-[12px] min-[360px]:text-[14px] sm:text-[15px] leading-none">
+                  {item.label}
+                </span>
               </Link>
             );
           })}

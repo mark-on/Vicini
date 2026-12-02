@@ -108,7 +108,7 @@ export function Badge({
 }: BadgeProps) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-[16px] font-semibold leading-snug ${BADGE_CLASSES[tone]} ${className}`}
+      className={`inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border px-3 min-[380px]:px-3.5 py-1 text-[14px] min-[380px]:text-[16px] font-semibold leading-snug whitespace-normal break-words ${BADGE_CLASSES[tone]} ${className}`}
     >
       {children}
     </span>
@@ -124,10 +124,10 @@ export function DemoLabel({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border border-[#D97706] bg-[#FEF3C7] px-3 py-0.5 text-[15px] font-bold text-[#78350F] ${className}`}
+      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#D97706] bg-[#FEF3C7] px-2.5 min-[380px]:px-3 py-0.5 text-[14px] min-[380px]:text-[15px] font-bold leading-snug text-[#78350F] whitespace-normal break-words text-left ${className}`}
     >
       <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
-      {text}
+      <span>{text}</span>
     </span>
   );
 }
@@ -156,7 +156,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="flex w-full items-center gap-2 rounded-2xl border border-[#DFDBD0] bg-[#F2F0E9] p-1.5"
+      className="flex w-full min-w-0 items-center gap-1 min-[380px]:gap-2 rounded-2xl border border-[#DFDBD0] bg-[#F2F0E9] p-1 min-[380px]:p-1.5"
     >
       {options.map((opt) => {
         const selected = opt.value === value;
@@ -167,16 +167,16 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={selected}
             onClick={() => onChange(opt.value)}
-            className={`flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-[17px] font-bold transition-colors cursor-pointer ${
+            className={`flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1 min-[380px]:gap-1.5 overflow-hidden rounded-xl px-1.5 min-[380px]:px-3 py-2 text-[14px] min-[380px]:text-[16px] sm:text-[17px] font-bold transition-colors cursor-pointer ${
               selected
                 ? "bg-[#C9F0BA] text-[#14532D] shadow-sm ring-1 ring-[#86D972]"
                 : "text-[#292524] hover:bg-white/70"
             }`}
           >
-            {opt.icon}
+            {opt.icon ? <span className="shrink-0">{opt.icon}</span> : null}
             <span className="truncate">{opt.label}</span>
             {opt.badgeCount !== undefined && opt.badgeCount > 0 ? (
-              <span className="inline-flex min-w-[26px] items-center justify-center rounded-full bg-[#B91C1C] px-2 py-0.5 text-[15px] font-bold text-white">
+              <span className="inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full bg-[#B91C1C] px-1.5 py-0.5 text-[13px] min-[380px]:text-[15px] font-bold text-white">
                 {opt.badgeCount}
               </span>
             ) : null}

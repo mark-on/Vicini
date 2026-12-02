@@ -42,7 +42,7 @@ function NotificationIcon({ kind }: { kind: CaregiverNotificationDTO["kind"] }) 
 }
 
 export default function CaregiverNotifichePage() {
-  const { state, reload } = useCaregiverSummary("usr_maria");
+  const { state, reload, openSyntheticPreview } = useCaregiverSummary("usr_maria");
   const [readIds, setReadIds] = useState<Record<string, boolean>>({});
 
   const notifications =
@@ -59,7 +59,10 @@ export default function CaregiverNotifichePage() {
     <CaregiverShell unreadCount={unreadCount}>
       <div className="space-y-5">
         <header className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+          <div className="space-y-1.5">
+            {state.status === "available" && state.isSyntheticPreview ? (
+              <DemoLabel text="Notifiche sintetiche dimostrative" />
+            ) : null}
             <h1 className="flex items-center gap-2.5 text-[30px] font-extrabold text-[#0F172A]">
               <Bell className="h-8 w-8 text-[#1B5E4A]" aria-hidden="true" />
               Notifiche
@@ -86,10 +89,13 @@ export default function CaregiverNotifichePage() {
 
         {state.status === "loading" ? (
           <LoadingCard label="Caricamento notifiche autorizzate..." />
-        ) : state.status === "revoked" ? (
+        ) : state.status === "unauthenticated" || state.status === "revoked" ? (
           <CaregiverAccessRevokedCard message={state.message} />
         ) : state.status === "unavailable" ? (
-          <CaregiverServerUnavailableCard onRetry={() => void reload()} />
+          <CaregiverServerUnavailableCard
+            onRetry={() => void reload()}
+            onOpenSyntheticPreview={openSyntheticPreview}
+          />
         ) : state.status === "error" ? (
           <ErrorBanner message={state.message} onRetry={() => void reload()} />
         ) : (

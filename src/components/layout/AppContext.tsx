@@ -134,7 +134,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [refreshSession]);
 
   useEffect(() => {
-    if (!sessionUser) return;
+    if (!sessionUser || sessionUser.role !== "senior") return;
     const timer = window.setTimeout(() => {
       void refreshCounts();
     }, 0);
@@ -151,7 +151,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           `Profilo attivo: ${switched.data.activeUser.displayName}`,
           "info",
         );
-        await refreshCounts();
+        if (switched.data.activeUser.role === "senior") {
+          await refreshCounts();
+        }
       } catch (error) {
         const msg =
           error instanceof ViciniApiError

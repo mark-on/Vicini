@@ -29,7 +29,7 @@ import {
 import { formatNumberIt, getFirstName, getInitials } from "@/lib/format";
 
 export default function CaregiverHomePage() {
-  const { state, reload } = useCaregiverSummary("usr_maria");
+  const { state, reload, openSyntheticPreview } = useCaregiverSummary("usr_maria");
 
   const unreadCount =
     state.status === "available" &&
@@ -48,8 +48,8 @@ export default function CaregiverHomePage() {
                 ? ` · ${state.summary.caregiverDisplayName}`
                 : ""}
             </Badge>
-            {state.status === "available" && state.isDemoMock ? (
-              <DemoLabel text="Preview mock locale" />
+            {state.status === "available" && state.isSyntheticPreview ? (
+              <DemoLabel text="Dati sintetici dimostrativi (nessun dato reale)" />
             ) : null}
           </div>
           <h1 className="text-[28px] font-extrabold leading-tight text-[#0F172A]">
@@ -61,10 +61,13 @@ export default function CaregiverHomePage() {
 
         {state.status === "loading" ? (
           <LoadingCard label="Verifica autorizzazioni sul server..." />
-        ) : state.status === "revoked" ? (
+        ) : state.status === "unauthenticated" || state.status === "revoked" ? (
           <CaregiverAccessRevokedCard message={state.message} />
         ) : state.status === "unavailable" ? (
-          <CaregiverServerUnavailableCard onRetry={() => void reload()} />
+          <CaregiverServerUnavailableCard
+            onRetry={() => void reload()}
+            onOpenSyntheticPreview={openSyntheticPreview}
+          />
         ) : state.status === "error" ? (
           <ErrorBanner message={state.message} onRetry={() => void reload()} />
         ) : (

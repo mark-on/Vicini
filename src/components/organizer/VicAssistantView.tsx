@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/Primitives";
 import { ProposalCard } from "./ProposalCard";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
+import { inferObjectiveFromText } from "@/lib/vic-intent";
 import { useApp } from "@/components/layout/AppContext";
 
 interface BrowserSpeechRecognitionEvent {
@@ -87,45 +88,12 @@ const FALLBACK_EXPLANATION_IT: Record<FallbackReasonCode, string> = {
     "Per la tua sicurezza abbiamo applicato la modalità guidata locale verificata.",
 };
 
-function inferObjectiveFromText(text: string): ObjectiveType {
-  const lower = text.toLowerCase();
-  if (
-    lower.includes("vicin") ||
-    lower.includes("organizz") ||
-    lower.includes("grupp") ||
-    lower.includes("invit")
-  ) {
-    return "organize_neighbors_activity";
-  }
-  if (
-    lower.includes("person") ||
-    lower.includes("conosc") ||
-    lower.includes("amic")
-  ) {
-    return "discover_people";
-  }
-  if (lower.includes("contatt") || lower.includes("sentir") || lower.includes("rived")) {
-    return "maintain_relationships";
-  }
-  if (lower.includes("nuov") || lower.includes("hobby")) {
-    return "meet_new_people_via_activity";
-  }
-  return "discover_activities";
-}
-
 export function VicAssistantView() {
   const { refreshCounts, showToast } = useApp();
   const [showTextBox, setShowTextBox] = useState(false);
   const [inputText, setInputText] = useState("");
   const [listening, setListening] = useState(false);
-  const [speechSupported] = useState(() => {
-    if (typeof window === "undefined") return false;
-    const w = window as unknown as {
-      SpeechRecognition?: SpeechRecognitionCtor;
-      webkitSpeechRecognition?: SpeechRecognitionCtor;
-    };
-    return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
-  });
+  const [speechSupported, setSpeechSupported] = useState(false);
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [lastObjective, setLastObjective] = useState<ObjectiveType | null>(null);
@@ -147,7 +115,17 @@ export function VicAssistantView() {
   const textInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const w = window as unknown as {
+        SpeechRecognition?: SpeechRecognitionCtor;
+        webkitSpeechRecognition?: SpeechRecognitionCtor;
+      };
+      setSpeechSupported(
+        Boolean(w.SpeechRecognition || w.webkitSpeechRecognition),
+      );
+    }, 0);
     return () => {
+      window.clearTimeout(timer);
       recognitionRef.current?.stop();
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();

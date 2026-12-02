@@ -40,8 +40,16 @@ export default function SeniorHomePage() {
   const [dailyQuestion, setDailyQuestion] =
     useState<DailyQuestionTodayResponse | null>(null);
   const [profile, setProfile] = useState<GetProfileResponse | null>(null);
+  const [greeting, setGreeting] = useState("Buongiorno");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setGreeting(getTimeGreetingIt());
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const loadHomeData = useCallback(async () => {
     if (!sessionUser) return;
@@ -75,7 +83,6 @@ export default function SeniorHomePage() {
   }, [loadingSession, sessionUser, loadHomeData]);
 
   const firstName = sessionUser ? getFirstName(sessionUser.displayName) : "Maria";
-  const greeting = getTimeGreetingIt();
   const interests = profile?.explicitInterests ?? [];
 
   return (

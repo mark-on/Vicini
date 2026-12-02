@@ -72,7 +72,12 @@ export default function EventiPage() {
     }
   }, [sessionUser, refreshCounts]);
 
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setNowMs(Date.now()), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (loadingSession || !sessionUser) return;
@@ -83,7 +88,10 @@ export default function EventiPage() {
   }, [loadingSession, sessionUser, loadEventsData]);
 
   const upcomingMine = useMemo(
-    () => myEvents.filter((e) => Date.parse(e.startsAt) > nowMs),
+    () =>
+      nowMs === null
+        ? myEvents
+        : myEvents.filter((e) => Date.parse(e.startsAt) > nowMs),
     [myEvents, nowMs],
   );
 

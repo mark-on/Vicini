@@ -40,11 +40,15 @@ export function EventCard({
   onJoin,
   onLeave,
 }: EventCardProps) {
-  const [nowMs] = React.useState(() => Date.now());
+  const [nowMs, setNowMs] = React.useState<number | null>(null);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setNowMs(Date.now()), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   const dateTile = formatEventDateTile(event.startsAt);
   const timeRange = formatEventTimeRangeIt(event.startsAt, event.endsAt);
   const theme = CATEGORY_THEMES[event.categoryTag];
-  const isPast = Date.parse(event.startsAt) <= nowMs;
+  const isPast = nowMs !== null ? Date.parse(event.startsAt) <= nowMs : false;
 
   if (compact) {
     return (

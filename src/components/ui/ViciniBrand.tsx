@@ -7,14 +7,16 @@ interface ViciniLogoProps {
 
 export function ViciniLogo({ compact = false, subtitle }: ViciniLogoProps) {
   return (
-    <div className="inline-flex items-center gap-2.5 select-none">
+    <div className="inline-flex min-w-0 items-center gap-1.5 min-[380px]:gap-2.5 select-none">
       <svg
         width={compact ? 38 : 48}
         height={compact ? 34 : 42}
         viewBox="0 0 64 56"
         fill="none"
         aria-hidden="true"
-        className="shrink-0"
+        className={`shrink-0 ${
+          compact ? "h-7 w-8 min-[380px]:h-[34px] min-[380px]:w-[38px]" : ""
+        }`}
       >
         {/* Warm sun rays above */}
         <path
@@ -42,16 +44,18 @@ export function ViciniLogo({ compact = false, subtitle }: ViciniLogoProps) {
         />
       </svg>
 
-      <div className="flex flex-col leading-none">
+      <div className="flex min-w-0 flex-col leading-none">
         <span
           className={`font-extrabold tracking-tight text-[#0F172A] ${
-            compact ? "text-[22px]" : "text-[28px]"
+            compact
+              ? "text-[19px] min-[380px]:text-[22px]"
+              : "text-[28px]"
           }`}
         >
           Vicini
         </span>
         {subtitle ? (
-          <span className="mt-0.5 text-[14px] font-semibold text-[#1B5E4A]">
+          <span className="mt-0.5 truncate text-[12px] min-[380px]:text-[14px] font-semibold text-[#1B5E4A]">
             {subtitle}
           </span>
         ) : (
@@ -61,7 +65,9 @@ export function ViciniLogo({ compact = false, subtitle }: ViciniLogoProps) {
             viewBox="0 0 74 8"
             fill="none"
             aria-hidden="true"
-            className="mt-0.5"
+            className={`mt-0.5 ${
+              compact ? "w-[48px] min-[380px]:w-[58px]" : ""
+            }`}
           >
             <path
               d="M3 5.5C22 1.2 52 1.2 71 5.5"
@@ -87,24 +93,32 @@ export function VicMascot({
   withBadge = true,
   className = "",
 }: VicMascotProps) {
-  const dimensions =
-    size === "sm" ? 44 : size === "md" ? 64 : 124;
+  const sizeClasses =
+    size === "sm"
+      ? "h-11 w-11"
+      : size === "md"
+        ? "h-13 w-13 min-[360px]:h-16 min-[360px]:w-16"
+        : "h-[124px] w-[124px]";
+  const svgClass =
+    size === "sm"
+      ? "h-8 w-8"
+      : size === "md"
+        ? "h-10 w-10 min-[360px]:h-[50px] min-[360px]:w-[50px]"
+        : "h-[96px] w-[96px]";
 
   return (
     <span
-      className={`inline-flex items-center justify-center rounded-full ${
+      className={`inline-flex items-center justify-center rounded-full ${sizeClasses} ${
         withBadge
-          ? "bg-gradient-to-b from-[#FF8A2B] to-[#EA580C] shadow-md ring-4 ring-white"
+          ? "bg-gradient-to-b from-[#FF8A2B] to-[#EA580C] shadow-md ring-3 min-[360px]:ring-4 ring-white"
           : "bg-[#FFF3E3]"
       } ${className}`}
-      style={{ width: dimensions, height: dimensions }}
       aria-hidden="true"
     >
       <svg
-        width={Math.round(dimensions * 0.78)}
-        height={Math.round(dimensions * 0.78)}
         viewBox="0 0 80 80"
         fill="none"
+        className={svgClass}
       >
         {/* Warm sparkles */}
         <path

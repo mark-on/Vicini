@@ -45,7 +45,7 @@ export function CreateEventModal({
   const [venueId, setVenueId] = useState<PublicVenueId>(
     PUBLIC_VENUE_PRESETS[0]!.id,
   );
-  const [dateStr, setDateStr] = useState(defaultDateValue);
+  const [dateStr, setDateStr] = useState("");
   const [startTime, setStartTime] = useState("10:00");
   const [endTime, setEndTime] = useState("11:30");
   const [maxParticipants, setMaxParticipants] = useState(8);
@@ -57,6 +57,14 @@ export function CreateEventModal({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!open || dateStr) return;
+    const timer = window.setTimeout(() => {
+      setDateStr(defaultDateValue());
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open, dateStr]);
 
   if (!open) return null;
 

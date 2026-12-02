@@ -35,7 +35,7 @@ import {
 } from "@/lib/format";
 
 export default function CaregiverPersonaPage() {
-  const { state, reload } = useCaregiverSummary("usr_maria");
+  const { state, reload, openSyntheticPreview } = useCaregiverSummary("usr_maria");
 
   const unreadCount =
     state.status === "available" &&
@@ -46,7 +46,10 @@ export default function CaregiverPersonaPage() {
   return (
     <CaregiverShell unreadCount={unreadCount}>
       <div className="space-y-5">
-        <header>
+        <header className="space-y-1.5">
+          {state.status === "available" && state.isSyntheticPreview ? (
+            <DemoLabel text="Dati sintetici dimostrativi" />
+          ) : null}
           <h1 className="flex items-center gap-2.5 text-[30px] font-extrabold text-[#0F172A]">
             <User className="h-8 w-8 text-[#1B5E4A]" aria-hidden="true" />
             Persona
@@ -58,10 +61,13 @@ export default function CaregiverPersonaPage() {
 
         {state.status === "loading" ? (
           <LoadingCard label="Caricamento profilo autorizzato..." />
-        ) : state.status === "revoked" ? (
+        ) : state.status === "unauthenticated" || state.status === "revoked" ? (
           <CaregiverAccessRevokedCard message={state.message} />
         ) : state.status === "unavailable" ? (
-          <CaregiverServerUnavailableCard onRetry={() => void reload()} />
+          <CaregiverServerUnavailableCard
+            onRetry={() => void reload()}
+            onOpenSyntheticPreview={openSyntheticPreview}
+          />
         ) : state.status === "error" ? (
           <ErrorBanner message={state.message} onRetry={() => void reload()} />
         ) : (

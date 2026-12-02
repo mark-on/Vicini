@@ -42,8 +42,10 @@ export function CaregiverAccessRevokedCard({ message }: { message?: string }) {
 
 export function CaregiverServerUnavailableCard({
   onRetry,
+  onOpenSyntheticPreview,
 }: {
   onRetry?: () => void;
+  onOpenSyntheticPreview?: () => void;
 }) {
   return (
     <Card tone="white" className="space-y-4 border-2 border-[#D8D4C9] py-6">
@@ -51,18 +53,23 @@ export function CaregiverServerUnavailableCard({
         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#EFEAFE] text-[#3B0764]">
           <ServerOff className="h-6 w-6" aria-hidden="true" />
         </div>
-        <div className="space-y-1.5">
+        <div className="min-w-0 space-y-1.5">
           <Badge tone="lavender">Autorizzazione lato server richiesta</Badge>
           <h2 className="text-[22px] font-extrabold text-[#0F172A]">
             Servizio Caregiver in attesa di attivazione sul server
           </h2>
           <p className="text-[17px] leading-relaxed text-[#292524]">
-            Per proteggere la privacy della persona assistita, l&apos;Area Caregiver non mostra mai dati protetti utilizzando autorizzazioni locali del browser. Appena gli endpoint server <code>/api/caregiver/*</code> saranno attivi, questa schermata mostrerà automaticamente solo le sezioni autorizzate.
+            Per proteggere la privacy della persona assistita, l&apos;Area Caregiver non mostra mai dati reali tramite autorizzazioni locali del browser. Finché gli endpoint server <code>/api/caregiver/*</code> non saranno attivi, è possibile visualizzare solo dati sintetici dimostrativi.
           </p>
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap">
+        {onOpenSyntheticPreview ? (
+          <Button variant="lavender" onClick={onOpenSyntheticPreview}>
+            Apri anteprima sintetica (solo dati fittizi)
+          </Button>
+        ) : null}
         {onRetry ? (
           <Button variant="primary" onClick={onRetry}>
             Riprova connessione

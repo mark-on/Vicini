@@ -176,6 +176,8 @@ const MONTHS_SHORT_IT = [
   "DIC",
 ];
 
+const ROME_TZ = "Europe/Rome";
+
 export function formatEventDateTile(isoString: string): {
   weekday: string;
   dayMonth: string;
@@ -184,12 +186,30 @@ export function formatEventDateTile(isoString: string): {
   if (Number.isNaN(date.getTime())) {
     return { weekday: "---", dayMonth: "--" };
   }
-  const weekday = WEEKDAYS_SHORT_IT[date.getDay()] ?? "---";
-  const day = date.getDate();
-  const month = MONTHS_SHORT_IT[date.getMonth()] ?? "---";
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: ROME_TZ,
+    weekday: "short",
+    day: "numeric",
+    month: "numeric",
+  }).formatToParts(date);
+
+  const weekdayMap: Record<string, number> = {
+    Sun: 0,
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+  };
+  const wdRaw = parts.find((p) => p.type === "weekday")?.value ?? "";
+  const dayRaw = parts.find((p) => p.type === "day")?.value ?? "--";
+  const monthNum = Number(parts.find((p) => p.type === "month")?.value ?? "0");
+  const weekday = WEEKDAYS_SHORT_IT[weekdayMap[wdRaw] ?? -1] ?? "---";
+  const month = MONTHS_SHORT_IT[monthNum - 1] ?? "---";
   return {
     weekday,
-    dayMonth: `${day} ${month}`,
+    dayMonth: `${dayRaw} ${month}`,
   };
 }
 
@@ -197,6 +217,7 @@ export function formatEventDateTimeIt(isoString: string): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
   return new Intl.DateTimeFormat("it-IT", {
+    timeZone: ROME_TZ,
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -212,6 +233,7 @@ export function formatEventTimeRangeIt(startIso: string, endIso: string): string
     return "";
   }
   const fmt = new Intl.DateTimeFormat("it-IT", {
+    timeZone: ROME_TZ,
     hour: "2-digit",
     minute: "2-digit",
   });

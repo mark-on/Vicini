@@ -91,12 +91,16 @@ export default function ProfiloPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [openSection, setOpenSection] = useState<ProfileSection>(() =>
-    typeof window !== "undefined" && window.location.hash === "#conoscenze"
-      ? "conoscenze"
-      : null,
-  );
+  const [openSection, setOpenSection] = useState<ProfileSection>(null);
   const [interestPickerOpen, setInterestPickerOpen] = useState(false);
+
+  useEffect(() => {
+    if (window.location.hash !== "#conoscenze") return;
+    const timer = window.setTimeout(() => {
+      setOpenSection("conoscenze");
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const loadCaregiverGrants = useCallback(async () => {
     setGrantsState({ status: "loading" });

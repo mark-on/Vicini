@@ -124,7 +124,7 @@ export function DiscoverMapSection({
         <div
           role="group"
           aria-label="Modalità di visualizzazione eventi"
-          className="flex flex-1 gap-2 rounded-2xl border border-[#DFDBD0] bg-[#F2F0E9] p-1.5"
+          className="flex min-w-0 flex-1 gap-1 min-[380px]:gap-2 rounded-2xl border border-[#DFDBD0] bg-[#F2F0E9] p-1 min-[380px]:p-1.5"
         >
           <button
             type="button"
@@ -133,34 +133,34 @@ export function DiscoverMapSection({
               setTileUnavailable(false);
               setViewMode("map");
             }}
-            className={`flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-[17px] font-bold cursor-pointer ${
+            className={`flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 min-[380px]:px-3 py-2 text-[15px] min-[380px]:text-[17px] font-bold cursor-pointer ${
               effectiveMode === "map"
                 ? "bg-[#1B5E4A] text-white shadow-sm"
                 : "text-[#1A1A1A] hover:bg-white/70"
             }`}
           >
-            <MapIcon className="h-5 w-5" aria-hidden="true" />
-            Vista Mappa
+            <MapIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Vista Mappa</span>
           </button>
           <button
             type="button"
             aria-pressed={effectiveMode === "list"}
             onClick={() => setViewMode("list")}
-            className={`flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-[17px] font-bold cursor-pointer ${
+            className={`flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 min-[380px]:px-3 py-2 text-[15px] min-[380px]:text-[17px] font-bold cursor-pointer ${
               effectiveMode === "list"
                 ? "bg-[#1B5E4A] text-white shadow-sm"
                 : "text-[#1A1A1A] hover:bg-white/70"
             }`}
           >
-            <List className="h-5 w-5" aria-hidden="true" />
-            Vista Elenco
+            <List className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Vista Elenco</span>
           </button>
         </div>
       </div>
 
       {/* Neighborhood selector + Opt-in Geolocation */}
       <div className="flex flex-col gap-2.5 sm:flex-row">
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <label htmlFor="map-neighborhood" className="sr-only">
             Scegli quartiere
           </label>
@@ -170,7 +170,7 @@ export function DiscoverMapSection({
             onChange={(e) =>
               handleNeighborhoodSelect(e.target.value as Neighborhood | "all")
             }
-            className="min-h-[48px] w-full rounded-2xl border-2 border-[#CFCBC0] bg-white px-4 text-[17px] font-semibold text-[#0F172A]"
+            className="min-h-[48px] w-full max-w-full rounded-2xl border-2 border-[#CFCBC0] bg-white px-3 min-[380px]:px-4 text-[16px] min-[380px]:text-[17px] font-semibold text-[#0F172A]"
           >
             <option value="all">Tutti i quartieri</option>
             {NEIGHBORHOODS.map((n) => (

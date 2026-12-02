@@ -3,10 +3,16 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CaregiverSummaryDTO } from "@/lib/caregiver-types";
 import { viciniApi, ViciniApiError } from "@/lib/api-client";
+import { buildDemoCaregiverSummary } from "@/mocks/demo-data";
 
 export type CaregiverLoadState =
   | { status: "loading" }
-  | { status: "available"; summary: CaregiverSummaryDTO; isDemoMock: boolean }
+  | {
+      status: "available";
+      summary: CaregiverSummaryDTO;
+      isSyntheticPreview: boolean;
+    }
+  | { status: "unauthenticated"; message: string }
   | { status: "revoked"; message: string }
   | { status: "unavailable"; message: string }
   | { status: "error"; message: string };
@@ -21,10 +27,14 @@ export function useCaregiverSummary(seniorId = "usr_maria") {
       setState({
         status: "available",
         summary: res.data,
-        isDemoMock: res.isDemoFallback,
+        isSyntheticPreview: res.isDemoFallback,
       });
     } catch (err) {
       if (err instanceof ViciniApiError) {
+        if (err.code === "UNAUTHENTICATED" || err.status === 401) {
+          setState({ status: "unauthenticated", message: err.message });
+          return;
+        }
         if (
           err.code === "CAREGIVER_PERMISSION_REVOKED" ||
           err.code === "FORBIDDEN_ROLE" ||
@@ -48,6 +58,17 @@ export function useCaregiverSummary(seniorId = "usr_maria") {
     }
   }, [seniorId]);
 
+  const openSyntheticPreview = useCallback(() => {
+    setState((prev) => {
+      if (prev.status !== "unavailable") return prev;
+      return {
+        status: "available",
+        summary: buildDemoCaregiverSummary(),
+        isSyntheticPreview: true,
+      };
+    });
+  }, []);
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void load();
@@ -55,5 +76,5 @@ export function useCaregiverSummary(seniorId = "usr_maria") {
     return () => window.clearTimeout(timer);
   }, [load]);
 
-  return { state, reload: load };
+  return { state, reload: load, openSyntheticPreview };
 }

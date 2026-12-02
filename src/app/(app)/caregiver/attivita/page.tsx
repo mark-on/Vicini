@@ -11,6 +11,8 @@ import {
 } from "@/components/caregiver/CaregiverConsentGate";
 import { useCaregiverSummary } from "@/components/caregiver/useCaregiverSummary";
 import {
+  Badge,
+  DemoLabel,
   EmptyState,
   ErrorBanner,
   LoadingCard,
@@ -21,7 +23,7 @@ import { EventCard } from "@/components/events/EventCard";
 type CaregiverAttivitaTab = "prossime" | "storico";
 
 export default function CaregiverAttivitaPage() {
-  const { state, reload } = useCaregiverSummary("usr_maria");
+  const { state, reload, openSyntheticPreview } = useCaregiverSummary("usr_maria");
   const [tab, setTab] = useState<CaregiverAttivitaTab>("prossime");
 
   const unreadCount =
@@ -33,7 +35,13 @@ export default function CaregiverAttivitaPage() {
   return (
     <CaregiverShell unreadCount={unreadCount}>
       <div className="space-y-5">
-        <header>
+        <header className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="lavender">Sola lettura</Badge>
+            {state.status === "available" && state.isSyntheticPreview ? (
+              <DemoLabel text="Dati sintetici dimostrativi" />
+            ) : null}
+          </div>
           <h1 className="flex items-center gap-2.5 text-[30px] font-extrabold text-[#0F172A]">
             <Calendar className="h-8 w-8 text-[#1B5E4A]" aria-hidden="true" />
             Attività
@@ -45,10 +53,13 @@ export default function CaregiverAttivitaPage() {
 
         {state.status === "loading" ? (
           <LoadingCard label="Caricamento attività autorizzate..." />
-        ) : state.status === "revoked" ? (
+        ) : state.status === "unauthenticated" || state.status === "revoked" ? (
           <CaregiverAccessRevokedCard message={state.message} />
         ) : state.status === "unavailable" ? (
-          <CaregiverServerUnavailableCard onRetry={() => void reload()} />
+          <CaregiverServerUnavailableCard
+            onRetry={() => void reload()}
+            onOpenSyntheticPreview={openSyntheticPreview}
+          />
         ) : state.status === "error" ? (
           <ErrorBanner message={state.message} onRetry={() => void reload()} />
         ) : (

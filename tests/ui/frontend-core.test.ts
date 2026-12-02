@@ -28,10 +28,63 @@ import {
   getInitials,
   getTimeGreetingIt,
 } from "@/lib/format";
+import { inferObjectiveFromText } from "@/lib/vic-intent";
 
-describe("Frontend Core — Contracts, Strict API Client, and Caregiver ProtectedSections", () => {
+describe("Frontend Core — Intent Classification, Privacy Boundaries, and Strict API Client", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("classifies Italian Vic utterances accurately across nearby activities, discovering people, and neighbor organization", () => {
+    // Nearby activities (must NOT be hijacked by "vicin*")
+    expect(inferObjectiveFromText("Trova attività vicine a me")).toBe(
+      "discover_activities",
+    );
+    expect(inferObjectiveFromText("Cerca eventi vicino a casa")).toBe(
+      "discover_activities",
+    );
+    expect(inferObjectiveFromText("Cosa c'è qui vicino oggi?")).toBe(
+      "discover_activities",
+    );
+    expect(
+      inferObjectiveFromText("Vorrei fare una passeggiata tranquilla in zona"),
+    ).toBe("discover_activities");
+
+    // Discovering new people (including ambiguous "persone vicine a me")
+    expect(inferObjectiveFromText("Scopri persone affini")).toBe(
+      "discover_people",
+    );
+    expect(inferObjectiveFromText("Trova persone vicine a me")).toBe(
+      "discover_people",
+    );
+    expect(
+      inferObjectiveFromText("Vorrei conoscere nuove persone nel quartiere"),
+    ).toBe("discover_people");
+    expect(inferObjectiveFromText("Vorrei fare amicizia con qualcuno")).toBe(
+      "discover_people",
+    );
+
+    // Explicit organization with existing neighbors
+    expect(inferObjectiveFromText("Organizza con i miei vicini")).toBe(
+      "organize_neighbors_activity",
+    );
+    expect(
+      inferObjectiveFromText("Organizziamo un caffè insieme ai vicini"),
+    ).toBe("organize_neighbors_activity");
+    expect(
+      inferObjectiveFromText("Invita i miei vicini a una passeggiata"),
+    ).toBe("organize_neighbors_activity");
+    expect(inferObjectiveFromText("Trova attività per i miei vicini")).toBe(
+      "organize_neighbors_activity",
+    );
+
+    // Additional closed-world intents
+    expect(
+      inferObjectiveFromText("Mantieni i contatti con le mie conoscenze"),
+    ).toBe("maintain_relationships");
+    expect(inferObjectiveFromText("Nuovi hobby per incontrare persone")).toBe(
+      "meet_new_people_via_activity",
+    );
   });
 
   it("validates all synthetic preview fixtures against frozen contracts", () => {
@@ -49,9 +102,14 @@ describe("Frontend Core — Contracts, Strict API Client, and Caregiver Protecte
     ).not.toThrow();
   });
 
-  it("validates Caregiver ProtectedSection states (not_shared, insufficient_data, available) and 28-day indicator", () => {
+  it("enforces Caregiver ProtectedSection states, 28-day indicator, and zero third-party/organizer PII", () => {
     const base = buildDemoCaregiverSummary();
     expect(() => CaregiverSummaryDTOSchema.parse(base)).not.toThrow();
+
+    const serialized = JSON.stringify(base);
+    expect(serialized).not.toMatch(/Anna|Giuseppe|Carlo|Lucia/);
+    expect(serialized).not.toContain("organizerDisplayName");
+    expect(serialized).not.toContain("visibleParticipants");
 
     const mixedStates = CaregiverSummaryDTOSchema.parse({
       ...base,
@@ -69,7 +127,7 @@ describe("Frontend Core — Contracts, Strict API Client, and Caregiver Protecte
     }
   });
 
-  it("formats Italian greetings, names, initials, and date tiles", () => {
+  it("formats Italian greetings, names, initials, and Europe/Rome date tiles deterministically", () => {
     expect(getFirstName("Maria Rossi")).toBe("Maria");
     expect(getInitials("Maria Rossi")).toBe("MR");
     expect(getTimeGreetingIt(new Date("2026-12-02T09:00:00"))).toBe(
@@ -82,7 +140,7 @@ describe("Frontend Core — Contracts, Strict API Client, and Caregiver Protecte
       "Buonasera",
     );
     const tile = formatEventDateTile("2026-12-05T10:00:00Z");
-    expect(tile.dayMonth).toContain("DIC");
+    expect(tile.dayMonth).toBe("5 DIC");
   });
 
   it("does NOT silently mock Planner, People, or Caregiver on HTTP 404 when NEXT_PUBLIC_USE_MOCKS=false", async () => {
@@ -119,7 +177,7 @@ describe("Frontend Core — Contracts, Strict API Client, and Caregiver Protecte
     });
   });
 
-  it("preserves real server HTTP 200 deterministic_fallback plans and propagates structured errors", async () => {
+  it("preserves real server HTTP 200 deterministic_fallback plans and handles unauthenticated/revoked errors cleanly", async () => {
     const serverFallbackPlan = buildDemoOrganizationPlan(
       "discover_activities",
       DEMO_EVENTS_DETAILED.map(toEventSummary),
@@ -156,19 +214,19 @@ describe("Frontend Core — Contracts, Strict API Client, and Caregiver Protecte
           JSON.stringify({
             ok: false,
             error: {
-              code: "CAREGIVER_PERMISSION_REVOKED",
-              messageIt: "Accesso revocato.",
+              code: "UNAUTHENTICATED",
+              messageIt: "Sessione non attiva.",
             },
           }),
-          { status: 403, headers: { "Content-Type": "application/json" } },
+          { status: 401, headers: { "Content-Type": "application/json" } },
         ),
       ),
     );
 
     await expect(viciniApi.getCaregiverSummary("usr_maria")).rejects.toMatchObject({
       name: "ViciniApiError",
-      code: "CAREGIVER_PERMISSION_REVOKED",
-      status: 403,
+      code: "UNAUTHENTICATED",
+      status: 401,
     });
 
     expect(new ViciniApiError("Errore", 400, "VALIDATION_ERROR").code).toBe(

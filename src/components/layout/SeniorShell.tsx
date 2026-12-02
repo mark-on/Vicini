@@ -55,25 +55,25 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
 
       {/* Top Header */}
       <header className="sticky top-0 z-40 border-b border-[#E6E2D8] bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-2xl items-center justify-between gap-2 px-4 py-3">
+        <div className="mx-auto flex max-w-2xl items-center justify-between gap-1.5 min-[380px]:gap-2 px-2.5 min-[380px]:px-4 py-2.5 min-[380px]:py-3">
           <Link
             href="/home"
             aria-label="Vicini — Torna alla pagina iniziale"
-            className="rounded-xl focus-visible:outline-offset-4"
+            className="min-w-0 shrink-0 rounded-xl focus-visible:outline-offset-4"
           >
             <ViciniLogo compact />
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 min-[380px]:gap-2">
             {demoPersonas.length > 0 ? (
               <button
                 type="button"
                 onClick={() => setPersonaModalOpen(true)}
                 aria-label="Cambia persona dimostrativa"
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-[#D8D4C9] bg-[#FAF9F6] px-3.5 py-2 text-[16px] font-bold text-[#0F172A] hover:bg-[#EFECE4] cursor-pointer"
+                className="inline-flex min-h-[48px] min-w-0 items-center gap-1 min-[380px]:gap-2 rounded-2xl border border-[#D8D4C9] bg-[#FAF9F6] px-2 min-[380px]:px-3.5 py-2 text-[14px] min-[380px]:text-[16px] font-bold text-[#0F172A] hover:bg-[#EFECE4] cursor-pointer"
               >
-                <Users className="h-5 w-5 text-[#1B5E4A]" aria-hidden="true" />
-                <span className="max-w-[110px] truncate">
+                <Users className="h-4 w-4 min-[380px]:h-5 min-[380px]:w-5 shrink-0 text-[#1B5E4A]" aria-hidden="true" />
+                <span className="max-w-[56px] min-[360px]:max-w-[78px] min-[400px]:max-w-[110px] truncate">
                   {sessionUser ? getFirstName(sessionUser.displayName) : "Profilo"}
                 </span>
               </button>
@@ -81,9 +81,9 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
 
             <Link
               href="/caregiver"
-              className="inline-flex min-h-[48px] items-center gap-1.5 rounded-2xl border border-[#C7BDF7] bg-[#EFEAFE] px-3.5 py-2 text-[16px] font-bold text-[#2E1065] hover:bg-[#E2D8FC]"
+              className="inline-flex min-h-[48px] shrink-0 items-center gap-1 min-[380px]:gap-1.5 rounded-2xl border border-[#C7BDF7] bg-[#EFEAFE] px-2.5 min-[380px]:px-3.5 py-2 text-[14px] min-[380px]:text-[16px] font-bold text-[#2E1065] hover:bg-[#E2D8FC]"
             >
-              <HeartHandshake className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <HeartHandshake className="h-4 w-4 min-[380px]:h-5 min-[380px]:w-5 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">Area Caregiver</span>
               <span className="sm:hidden">Caregiver</span>
             </Link>
@@ -129,7 +129,7 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
       {/* Main Content */}
       <main
         id="main-content"
-        className="mx-auto w-full max-w-2xl flex-1 px-4 pt-5 pb-32"
+        className="mx-auto w-full min-w-0 max-w-2xl flex-1 px-3 min-[380px]:px-4 pt-5 pb-32"
       >
         {children}
       </main>
@@ -139,7 +139,7 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
         aria-label="Navigazione principale Senior"
         className="fixed bottom-0 left-0 right-0 z-50 border-t border-[#E2DED4] bg-white/98 shadow-[0_-4px_20px_rgba(15,23,42,0.08)]"
       >
-        <div className="mx-auto grid max-w-2xl grid-cols-5 items-end px-2 pt-2 pb-2.5">
+        <div className="mx-auto grid max-w-2xl grid-cols-5 items-end px-1 min-[380px]:px-2 pt-2 pb-2.5">
           {navItems.map((item) => {
             const active =
               pathname === item.href ||
@@ -152,7 +152,7 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
                   href={item.href}
                   aria-current={active ? "page" : undefined}
                   aria-label="Vic — Assistente personale"
-                  className="flex flex-col items-center justify-end -mt-7 focus-visible:outline-offset-4"
+                  className="flex min-w-0 flex-col items-center justify-end -mt-6 min-[360px]:-mt-7 focus-visible:outline-offset-4"
                 >
                   <span
                     className={`rounded-full transition-transform ${
@@ -162,7 +162,7 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
                     <VicMascot size="md" withBadge />
                   </span>
                   <span
-                    className={`mt-1 text-[16px] font-extrabold ${
+                    className={`mt-1 text-[13px] min-[360px]:text-[14px] sm:text-[15px] font-extrabold leading-none ${
                       active ? "text-[#C8470B]" : "text-[#292524]"
                     }`}
                   >
@@ -178,24 +178,26 @@ export function SeniorShell({ children }: { children: React.ReactNode }) {
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 rounded-2xl px-1 py-1.5 transition-colors ${
+                className={`relative flex min-h-[58px] min-w-0 flex-col items-center justify-center gap-1 rounded-2xl px-0.5 min-[380px]:px-1 py-1.5 transition-colors ${
                   active
                     ? "bg-[#DDF5D5] text-[#14532D] font-extrabold"
                     : "text-[#292524] hover:bg-[#F3F1EA] font-semibold"
                 }`}
               >
                 <span className="relative">
-                  <IconComponent className="h-6 w-6" aria-hidden="true" />
+                  <IconComponent className="h-5 w-5 min-[360px]:h-6 min-[360px]:w-6" aria-hidden="true" />
                   {item.badge && item.badge > 0 ? (
                     <span
                       aria-label={`${item.badge} inviti in attesa`}
-                      className="absolute -top-2 -right-3 inline-flex min-w-[22px] items-center justify-center rounded-full bg-[#B91C1C] px-1.5 py-0.5 text-[13px] font-extrabold text-white"
+                      className="absolute -top-2 -right-3 inline-flex min-w-[20px] items-center justify-center rounded-full bg-[#B91C1C] px-1 py-0.5 text-[12px] font-extrabold text-white"
                     >
                       {item.badge}
                     </span>
                   ) : null}
                 </span>
-                <span className="text-[15px] leading-none">{item.label}</span>
+                <span className="max-w-full truncate text-[12px] min-[360px]:text-[14px] sm:text-[15px] leading-none">
+                  {item.label}
+                </span>
               </Link>
             );
           })}

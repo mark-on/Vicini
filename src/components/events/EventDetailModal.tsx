@@ -29,7 +29,12 @@ export function EventDetailModal({
   const [rawDetail, setRawDetail] = useState<EventDetailDTO | null>(null);
   const [loadedEventId, setLoadedEventId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setNowMs(Date.now()), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (!eventId) return;
@@ -72,7 +77,8 @@ export function EventDetailModal({
 
   const loading = loadedEventId !== eventId;
   const detail = loadedEventId === eventId ? rawDetail : null;
-  const isPast = detail ? Date.parse(detail.startsAt) <= nowMs : false;
+  const isPast =
+    detail && nowMs !== null ? Date.parse(detail.startsAt) <= nowMs : false;
 
   return (
     <div
