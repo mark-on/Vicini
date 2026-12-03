@@ -12,6 +12,16 @@ Piattaforma sociale **Italian-first** progettata per aiutare le persone anziane 
 - **Vic — Assistente organizzativo opzionale** (`/vic`): propone attività e incontri partendo da preferenze e connessioni autorizzate, con validazione deterministica lato server e conferma esplicita dell'utente.
 - **Vista Caregiver** (`/caregiver`): accesso granulare, non clinico e revocabile dall'utente senior.
 
+## Screenshot dell'applicazione
+
+| Domanda del giorno (`/home`) | Eventi (`/eventi`) |
+| :---: | :---: |
+| ![Domanda del giorno](docs/screenshots/home.png) | ![Eventi](docs/screenshots/eventi.png) |
+
+| Assistente Vic (`/vic`) | Vista Caregiver (`/caregiver`) |
+| :---: | :---: |
+| ![Assistente Vic](docs/screenshots/vic.png) | ![Vista Caregiver](docs/screenshots/caregiver.png) |
+
 ## Stack tecnologico
 
 - **Frontend / Full-stack**: Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS
