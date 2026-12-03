@@ -1,6 +1,11 @@
 # Vicini
 
-Piattaforma sociale **Italian-first** progettata per aiutare le persone anziane a costruire e mantenere relazioni significative nella vita quotidiana, nel rispetto di autonomia, accessibilità e privacy.
+> **Progetto realizzato per l'hackathon organizzato da Codemotion.**  
+> Piattaforma sociale **Italian-first** progettata per aiutare le persone anziane a costruire e mantenere relazioni significative nella vita quotidiana, nel rispetto di autonomia, accessibilità e privacy.
+
+## Perché Vicini
+
+La solitudine e l'isolamento sociale sono tra le sfide più diffuse nella terza età. **Vicini** nasce con l'obiettivo di offrire uno strumento semplice, sicuro e accessibile in italiano per scoprire attività locali, restare in contatto con le persone del proprio quartiere e organizzare incontri reali — mantenendo sempre l'utente senior al centro delle decisioni.
 
 ## Funzionalità principali
 
